@@ -27,7 +27,10 @@ import re
 import sys
 from pathlib import Path
 
-from operators import GOVERNANCE_EFFECTS
+try:
+    from .operators import GOVERNANCE_EFFECTS
+except ImportError:
+    from operators import GOVERNANCE_EFFECTS
 
 from parseltongue.core import System, load_source
 
@@ -629,7 +632,10 @@ def main():
     plog.addHandler(handler)
 
     # Regenerate data with corruptions (idempotent, deterministic seed)
-    from generate import main as generate_main
+    try:
+        from .generate import main as generate_main
+    except ImportError:
+        from generate import main as generate_main
 
     sys.argv = ["generate", "--clean"]
     generate_main()

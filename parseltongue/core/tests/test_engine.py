@@ -1142,6 +1142,25 @@ class TestConsistency(unittest.TestCase):
         issue_types = [i.type for i in report.issues]
         self.assertNotIn("diff_divergence", issue_types)
 
+    def test_contamination_does_not_mask_a_value_disagreement(self):
+        """A diff whose two values disagree is an error even when its only downstream
+        divergences are sibling-diff contamination."""
+        s = make_system()
+        quiet(s.set_fact, "a", 10, "derived")
+        quiet(s.set_fact, "b", 20, "derived")
+        # Two diffs sharing the same :replace symbol — each contaminates the other
+        quiet(s.register_diff, "d1", "a", "b")
+        quiet(s.register_diff, "d2", "a", "b")
+        self.assertTrue(quiet(s.engine.eval_diff, "d1").diff_contamination_only)
+
+        report = quiet(s.consistency)
+
+        self.assertFalse(report.consistent)
+        value = next(i for i in report.issues if i.type == "diff_value_divergence")
+        self.assertEqual(sorted(d.name for d in value.items), ["d1", "d2"])
+        self.assertNotIn("diff_contamination", [w.type for w in report.warnings])
+        self.assertNotIn("diff_divergence", [i.type for i in report.issues])
+
     def test_unresolved_side_raises_naming_its_diff(self):
         from ..engine import DiffKeyError
 
@@ -1646,6 +1665,45 @@ class TestEvidenceFormattedNumbers(unittest.TestCase):
         self.assertFalse(self.s.facts["wrong-salary"].origin.verified)
         thm = quiet(self.s.derive, "d1", [Symbol(">"), Symbol("wrong-salary"), 0], ["wrong-salary"])
         self.assertIn("potential fabrication", thm.origin)
+
+
+class TestEntityAliasUsing(unittest.TestCase):
+    """Entity aliases in :using must resolve their canonical names in strict derive."""
+
+    def _run_alias_derive(self, engine):
+        engine.introduce_term("=", None, "derived")
+        engine.introduce_term("mod.zero", None, "derived")
+        engine.introduce_term("mod.succ", None, "derived")
+        engine.terms["local-zero"] = engine.terms["mod.zero"]
+        engine.terms["local-succ"] = engine.terms["mod.succ"]
+        engine.register_entity_alias("local-zero", "mod.zero")
+        engine.register_entity_alias("local-succ", "mod.succ")
+        engine.introduce_axiom(
+            "mod.id",
+            [Symbol("="), [Symbol("mod.succ"), Symbol("?n")], [Symbol("mod.succ"), Symbol("?n")]],
+            "derived",
+        )
+        engine.axioms["local-id"] = engine.axioms["mod.id"]
+        engine.register_entity_alias("local-id", "mod.id")
+
+        thm = engine.derive(
+            "d1",
+            [Symbol("="), [Symbol("mod.succ"), Symbol("mod.zero")], [Symbol("mod.succ"), Symbol("mod.zero")]],
+            ["local-id", "local-succ", "local-zero"],
+        )
+        self.assertEqual(thm.origin, "derived")
+        rules = engine._collect_using_rules(["local-id"])
+        self.assertEqual(len(rules), 1)
+
+    def test_stack_engine_expands_entity_aliases_in_using(self):
+        s = make_system(initial_env={})
+        quiet(self._run_alias_derive, s.engine)
+
+    def test_recursive_engine_expands_entity_aliases_in_using(self):
+        from ..engine import EngineImpl
+
+        engine = EngineImpl(env={}, strict_derive=True)
+        quiet(self._run_alias_derive, engine)
 
 
 if __name__ == "__main__":
