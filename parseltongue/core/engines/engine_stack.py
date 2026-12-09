@@ -1327,6 +1327,9 @@ class Engine(EngineProtocol):
             if name in expanded:
                 continue
             expanded[name] = None
+            canonical = self._entity_aliases.get(name)
+            if canonical is not None and canonical not in expanded:
+                pending.append(canonical)
             # Collect symbols from axiom/theorem WFFs
             if name in self.axioms:
                 pending.extend(self._expr_symbols(self.axioms[name].wff))
@@ -1393,11 +1396,18 @@ class Engine(EngineProtocol):
         """Collect axiom/theorem objects from :using (expanded transitively)."""
         expanded = self._expand_using(using)
         rules: list[Axiom | Theorem] = []
+        seen: set[int] = set()
         for src_name in expanded:
             if src_name in self.axioms:
-                rules.append(self.axioms[src_name])
+                ax = self.axioms[src_name]
+                if id(ax) not in seen:
+                    seen.add(id(ax))
+                    rules.append(ax)
             if src_name in self.theorems:
-                rules.append(self.theorems[src_name])
+                thm = self.theorems[src_name]
+                if id(thm) not in seen:
+                    seen.add(id(thm))
+                    rules.append(thm)
         return rules
 
     def derive(self, name: str, wff, using: list[str], written: list[str] | None = None) -> Theorem:

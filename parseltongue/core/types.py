@@ -471,6 +471,12 @@ def infer(expr: object, env: TypeEnv, errors: list[str]) -> NodeType:
         return a if a == b else NodeType(union(a.type, b.type))
 
     types = [infer(a, env, errors) for a in args]
+    if head is not None:
+        callee = env.nodes.get(head)
+        if callee is not None:
+            if callee.type.is_fn:
+                return _apply(head, callee.type, args, types, errors)
+            return NodeType(ANY)
     if head in _LOGIC:
         for a, at in zip(args, types):
             _expect(a, at, BOOL, head, errors, env)
@@ -495,10 +501,6 @@ def infer(expr: object, env: TypeEnv, errors: list[str]) -> NodeType:
     if head in _EQUALITY:
         _all_comparable(head, args, types, errors)
         return NodeType(BOOL)
-    if head is not None:
-        callee = env.nodes.get(head)
-        if callee is not None and callee.type.is_fn:
-            return _apply(head, callee.type, args, types, errors)
     return NodeType(ANY)
 
 

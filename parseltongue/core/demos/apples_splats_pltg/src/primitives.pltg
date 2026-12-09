@@ -10,11 +10,6 @@
     :quotes ("every pile is reached by adding one more apple to the previous pile")
     :explanation "Successor: produces the next pile"))
 
-(defterm =
-  :evidence (evidence "Counting Observations"
-    :quotes ("If both baskets have 🍎🍎🍎🍎 apples, after swapping they still each have 🍎🍎🍎🍎")
-    :explanation "Equality: two piles that look the same"))
-
 (defterm +
   :evidence (evidence "Counting Observations"
     :quotes ("Combining 🍎🍎🍎 apples with 🍎🍎 apples always gives 🍎🍎🍎🍎🍎 apples")

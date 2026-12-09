@@ -434,5 +434,39 @@ class TestRecordFields(unittest.TestCase):
         self.assertEqual(_errors(s, "bad-plain"), ["value zzz is not a member of Lvl (a, b)"])
 
 
+class TestShadowedOperators(unittest.TestCase):
+    """User-defined terms sharing a built-in operator's name shadow its built-in typing."""
+
+    def test_peano_operators_in_empty_system_have_no_type_errors(self):
+        s = System(initial_env={}, overridable=True)
+        load_source(
+            s,
+            """
+            (defterm zero :origin "zero")
+            (defterm succ :origin "succ")
+            (defterm = :origin "eq")
+            (defterm + :origin "add")
+            (defterm * :origin "mul")
+            (axiom add-identity (= (+ ?n zero) ?n) :origin "id")
+            (axiom add-succ (= (+ ?n (succ ?m)) (succ (+ ?n ?m))) :origin "step")
+            (axiom mul-zero (= (* ?n zero) zero) :origin "mul0")
+            (derive three-plus-zero add-identity
+                :bind ((?n (succ (succ (succ zero)))))
+                :using (add-identity succ zero))
+            """,
+        )
+        self.assertEqual(s.engine.dsl.typing.errors, {})
+
+    def test_declared_operator_type_overrides_builtin_signature(self):
+        s = _system(
+            '(defterm + :type (-> Sym Sym Sym) :origin "symbolic combine")'
+            '(defterm a :origin "a") (defterm b :origin "b")'
+            '(defterm ok (+ a b) :origin "ok")'
+            '(defterm bad (+ a 1) :origin "bad")'
+        )
+        self.assertEqual(_errors(s, "ok"), [])
+        self.assertTrue(any("1 is Num" in e and "expected Sym" in e for e in _errors(s, "bad")))
+
+
 if __name__ == "__main__":
     unittest.main()
