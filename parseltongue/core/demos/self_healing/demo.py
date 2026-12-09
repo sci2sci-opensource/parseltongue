@@ -106,7 +106,7 @@ SELF_HEAL_SCRIPT = r"""
 ; ── If divergent: snapshot + patch.  If consistent: rollback. ──
 (snapshot "session-hash-algorithm")
 
-(if (not (check-diff hash-consistency))
+(if (not (check-diff "hash-consistency"))
     (patch-fact "session-hash-algorithm" "sha256"
         "auth_module"
         "HASH_ALGORITHM = \"sha256\""

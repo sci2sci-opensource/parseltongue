@@ -2,7 +2,6 @@
 (import (quote primitives))
 (import (quote src.primitives.zero))
 (import (quote src.primitives.succ))
-(import (quote src.primitives.=))
 (import (quote src.primitives.+))
 (import (quote src.primitives.-))
 (import (quote src.primitives.>))

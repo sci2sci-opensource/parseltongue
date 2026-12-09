@@ -19,12 +19,16 @@
 (import (quote src.primitives.zero local-zero))
 (import (quote src.primitives.succ local-succ))
 
+(defterm =
+  :evidence (evidence "Counting Observations"
+    :quotes ("If both baskets have 🍎🍎🍎🍎 apples, after swapping they still each have 🍎🍎🍎🍎")
+    :explanation "Equality: two piles that look the same"))
+
 ; --- Phase 2: Axioms (Peano + splat reductions) ---
 (print "\n--- Phase 2: Axioms ---")
 (import (quote src.axioms))
 
 ; Local aliases for readable derives
-(import (quote src.axioms.=))
 (import (quote src.axioms.+))
 (import (quote src.axioms.>))
 (import (quote src.axioms.and))
@@ -78,7 +82,7 @@
 
 (print "\n--- Phase 5: Count big harvests (count-gt) ---")
 
-(defterm threshold (succ (succ (succ zero)))
+(defterm threshold (local-succ (local-succ (local-succ local-zero)))
   :origin "3 apples — a good haul")
 
 (defterm big-harvest-count
@@ -97,7 +101,7 @@
 
 (print "\n--- Phase 6: All above minimum? (all-gt) ---")
 
-(defterm minimum (succ zero)
+(defterm minimum (local-succ local-zero)
   :origin "1 apple — minimum expected")
 
 (defterm all-picked-enough
@@ -120,8 +124,7 @@
     (= (sum-all src.morning.eve-morning src.morning.adam-morning) morning-total)
     :using (= + sum-all
             src.morning.eve-morning src.morning.adam-morning
-            morning-total src.axioms.sum-all-base src.axioms.sum-all-step
-            src.axioms.eq-reflexive))
+            morning-total src.axioms.sum-all-base src.axioms.sum-all-step))
 
 (derive all-above-minimum
     (= (all-gt minimum
@@ -131,8 +134,7 @@
     :using (= > and all-gt
             minimum src.morning.eve-morning src.morning.adam-morning
             src.afternoon.serpent-afternoon src.afternoon.eve-afternoon
-            src.axioms.all-gt-base src.axioms.all-gt-step
-            src.axioms.eq-reflexive))
+            src.axioms.all-gt-base src.axioms.all-gt-step))
 
 (print "  Theorems:")
 (print-theorem "morning-sum-correct")
@@ -141,7 +143,7 @@
 ; --- Phase 8: Diff — what if Eve tried the forbidden apple? ---
 (print "\n--- Phase 8: Diff — what if Eve tried the forbidden apple? ---")
 
-(defterm eve-morning-alt (succ (succ zero))
+(defterm eve-morning-alt (local-succ (local-succ local-zero))
   :origin "Hypothetical: Eve tried the forbidden apple — SS0 instead of SSS0")
 
 (diff eve-check
@@ -160,7 +162,7 @@
 (verify "threshold")
 (verify "minimum")
 (verify "src.axioms.eq-reflexive")
-(verify "src.primitives.=")
+(verify "=")
 
 (print "\n  After verification:")
 (consistency)

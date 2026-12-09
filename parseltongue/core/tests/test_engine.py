@@ -1667,5 +1667,44 @@ class TestEvidenceFormattedNumbers(unittest.TestCase):
         self.assertIn("potential fabrication", thm.origin)
 
 
+class TestEntityAliasUsing(unittest.TestCase):
+    """Entity aliases in :using must resolve their canonical names in strict derive."""
+
+    def _run_alias_derive(self, engine):
+        engine.introduce_term("=", None, "derived")
+        engine.introduce_term("mod.zero", None, "derived")
+        engine.introduce_term("mod.succ", None, "derived")
+        engine.terms["local-zero"] = engine.terms["mod.zero"]
+        engine.terms["local-succ"] = engine.terms["mod.succ"]
+        engine.register_entity_alias("local-zero", "mod.zero")
+        engine.register_entity_alias("local-succ", "mod.succ")
+        engine.introduce_axiom(
+            "mod.id",
+            [Symbol("="), [Symbol("mod.succ"), Symbol("?n")], [Symbol("mod.succ"), Symbol("?n")]],
+            "derived",
+        )
+        engine.axioms["local-id"] = engine.axioms["mod.id"]
+        engine.register_entity_alias("local-id", "mod.id")
+
+        thm = engine.derive(
+            "d1",
+            [Symbol("="), [Symbol("mod.succ"), Symbol("mod.zero")], [Symbol("mod.succ"), Symbol("mod.zero")]],
+            ["local-id", "local-succ", "local-zero"],
+        )
+        self.assertEqual(thm.origin, "derived")
+        rules = engine._collect_using_rules(["local-id"])
+        self.assertEqual(len(rules), 1)
+
+    def test_stack_engine_expands_entity_aliases_in_using(self):
+        s = make_system(initial_env={})
+        quiet(self._run_alias_derive, s.engine)
+
+    def test_recursive_engine_expands_entity_aliases_in_using(self):
+        from ..engine import EngineImpl
+
+        engine = EngineImpl(env={}, strict_derive=True)
+        quiet(self._run_alias_derive, engine)
+
+
 if __name__ == "__main__":
     unittest.main()
