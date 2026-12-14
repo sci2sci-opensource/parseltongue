@@ -763,7 +763,7 @@
 
 (fact eval-diff-handles-theorem-contamination true
     :evidence (evidence "engine.py"
-        :quotes ("if (\n                dep_kind == \"theorem\"\n                and not self._expr_references(defn, replace)\n                and replace in self.theorems[dep_name].derivation\n            ):\n                divergences[dep_name] = [defn, f\"<contaminated: uses {replace}>\"]")
+        :quotes ("if (\n                dep_kind == \"theorem\"\n                and not typed_equal(original, substitute_val)\n                and not self._expr_references(defn, replace)\n                and replace in self.theorems[dep_name].derivation\n            ):\n                divergences[dep_name] = [defn, f\"<contaminated: uses {replace}>\"]")
         :explanation "eval_diff flags theorems whose WFF is a literal but whose derivation used the replaced symbol"))
 
 (fact eval-diff-handles-diff-contamination true
@@ -815,7 +815,7 @@
 
 (fact eval-diff-impl-theorem-contamination true
     :evidence (evidence "engine.py"
-        :quotes ("# For theorems found via .derivation whose WFF is already\n            # evaluated to a literal: substitution into the WFF won't\n            # change anything, but the derivation *used* the replaced\n            # symbol so the result is contaminated.  Flag as divergent\n            # since re-derivation with different input could change\n            # the outcome.\n            if (\n                dep_kind == \"theorem\"\n                and not self._expr_references(defn, replace)\n                and replace in self.theorems[dep_name].derivation\n            ):\n                divergences[dep_name] = [defn, f\"<contaminated: uses {replace}>\"]")
+        :quotes ("if (\n                dep_kind == \"theorem\"\n                and not typed_equal(original, substitute_val)\n                and not self._expr_references(defn, replace)\n                and replace in self.theorems[dep_name].derivation\n            ):\n                divergences[dep_name] = [defn, f\"<contaminated: uses {replace}>\"]")
         :explanation "Theorem contamination detection block in eval_diff"))
 
 (fact eval-diff-impl-diff-contamination true
@@ -1324,7 +1324,7 @@
 
 (fact divergence-compares-results true
     :evidence (evidence "engine.py"
-        :quotes ("if result_a != result_b:\n                divergences[dep_name] = [result_a, result_b]")
+        :quotes ("if not typed_equal(result_a, result_b):\n                    divergences[dep_name] = [result_a, result_b]")
         :explanation "divergence detected when results differ"))
 
 (fact divergence-filters-contamination true
@@ -1356,7 +1356,7 @@
 
 (fact value-divergence-values-differ true
     :evidence (evidence "engine.py"
-        :quotes ("def values_diverge(self) -> bool:\n        return self.value_a != self.value_b")
+        :quotes ("def values_diverge(self) -> bool:\n        from .default_system_settings import typed_equal\n\n        return not typed_equal(self.value_a, self.value_b)")
         :explanation "values_diverge checks if replace and with resolve differently"))
 
 (fact value-divergence-no-downstream true

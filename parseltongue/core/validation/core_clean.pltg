@@ -478,7 +478,6 @@
 (diff misc-ouroboros :replace readme.readme-has-ouroboros-icon :with readme.readme-has-ouroboros-icon) ;trivial
 (diff misc-pltg-format :replace readme.readme-documents-pltg-format-hint :with readme.readme-documents-pltg-format-hint) ;trivial
 
-(diff misc-engine-collapsed-fallback :replace readme.readme-documents-engine-collapsed-fallback :with verifier-collapsed-fallback-confirmed)
 (diff misc-engine-six-step-pipeline :replace readme.readme-documents-engine-six-step-pipeline :with quote_verifier.normalizer-step-count)
 
 ; --- Remaining dangling: demos.apples-topic ---
@@ -548,6 +547,7 @@
 (diff qv-edge-cases :replace readme.readme-documents-verifier-edge-cases :with verifier-edge-cases-confirmed)
 (diff qv-penalty-values :replace readme.readme-documents-verifier-penalty-values :with verifier-penalty-values-confirmed)
 (diff qv-collapsed-fallback :replace readme.readme-verifier-collapsed-fallback :with verifier-collapsed-fallback-confirmed)
+(diff misc-engine-collapsed-fallback :replace readme.readme-documents-engine-collapsed-fallback :with verifier-collapsed-fallback-confirmed)
 (diff qv-handles-artifacts :replace readme.readme-verifier-handles-artifacts :with verifier-handles-artifacts-confirmed)
 (diff qv-penalty-semantics :replace readme.readme-verifier-penalty-semantics :with verifier-penalty-semantics-confirmed)
 (diff qv-inverted-index :replace readme.readme-verifier-inverted-index :with engine.export-document-index)

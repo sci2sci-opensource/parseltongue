@@ -199,23 +199,23 @@
 ; --- Arithmetic ---
 (fact add-impl true
     :evidence (evidence "default_system_settings.py"
-        :quotes ("ADD: operator.add,")
-        :explanation "ADD maps to operator.add"))
+        :quotes ("ADD: typed_add,")
+        :explanation "ADD maps to typed_add (numeric addition or list/tuple concatenation)"))
 
 (fact sub-impl true
     :evidence (evidence "default_system_settings.py"
-        :quotes ("SUB: operator.sub,")
-        :explanation "SUB maps to operator.sub"))
+        :quotes ("SUB: typed_sub,")
+        :explanation "SUB maps to typed_sub (unary negation or variadic subtraction)"))
 
 (fact mul-impl true
     :evidence (evidence "default_system_settings.py"
-        :quotes ("MUL: operator.mul,")
-        :explanation "MUL maps to operator.mul"))
+        :quotes ("MUL: typed_mul,")
+        :explanation "MUL maps to typed_mul (variadic multiplication)"))
 
 (fact div-impl true
     :evidence (evidence "default_system_settings.py"
-        :quotes ("DIV: operator.truediv,")
-        :explanation "DIV maps to operator.truediv"))
+        :quotes ("DIV: typed_div,")
+        :explanation "DIV maps to typed_div (unary reciprocal or variadic division)"))
 
 (fact mod-impl true
     :evidence (evidence "default_system_settings.py"
@@ -250,8 +250,8 @@
 
 (fact ne-impl true
     :evidence (evidence "default_system_settings.py"
-        :quotes ("NE: lambda a, b: not typed_equal(a, b),")
-        :explanation "NE is the negation of typed equality"))
+        :quotes ("NE: typed_ne,")
+        :explanation "NE is variadic pairwise typed inequality"))
 
 ; --- Logic ---
 (fact and-impl true
@@ -271,8 +271,8 @@
 
 (fact implies-impl true
     :evidence (evidence "default_system_settings.py"
-        :quotes ("IMPLIES: lambda a, b: bool((not a) or b),")
-        :explanation "IMPLIES is material conditional, returning a Bool"))
+        :quotes ("IMPLIES: typed_implies,")
+        :explanation "IMPLIES is variadic right-associative material conditional, returning a Bool"))
 
 ; =====================================================================
 ; Per-category layer counts

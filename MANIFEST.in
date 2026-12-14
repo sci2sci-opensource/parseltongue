@@ -1,5 +1,5 @@
 # Include all package source
-recursive-include parseltongue *.py *.pltg *.txt *.md *.tcss *.html *.js *.json *.csv *.sh
+recursive-include parseltongue *.py *.pltg *.pgmd *.txt *.md *.tcss *.css *.html *.js *.json *.csv *.sh
 include parseltongue/py.typed
 
 # Mirror .gitignore: exclude generated/synthetic data from data_governance demo

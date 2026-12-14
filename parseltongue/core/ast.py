@@ -34,12 +34,14 @@ from .lang import (
     DIFF,
     FACT,
     KW_BIND,
+    KW_OF,
     KW_REPLACE,
     KW_TYPE,
     KW_TYPES,
     KW_USING,
     KW_WHERE,
     KW_WITH,
+    ONE_OF,
     AnnotatedSentence,
     SentenceMorphism,
     _sm,
@@ -178,17 +180,23 @@ def parse_directive(expr: Any, order: int = 0) -> DirectiveNode:
     deps: set[str] = set()
     # A declared type is a dependency of the node that declares it
     type_ref = get_keyword(expr, KW_TYPE, None)
-    if isinstance(type_ref, Symbol):
-        deps.add(str(type_ref))
+    if type_ref is not None:
+        extract_symbols(type_ref, deps)
     for pair in get_keyword(expr, KW_TYPES, None) or []:
         if isinstance(pair, (list, tuple)) and len(pair) == 2:
-            deps.add(str(pair[1]))
+            extract_symbols(pair[1], deps)
 
     if head == DEFTYPE:
         # Registered as a term (with its enumeration's members); its base type and predicate are its deps
         name = str(expr[1])
-        if len(expr) > 2 and isinstance(expr[2], Symbol) and not str(expr[2]).startswith(":"):
-            deps.add(str(expr[2]))
+        if len(expr) > 2:
+            spec = expr[2]
+            if isinstance(spec, (list, tuple)) and spec and spec[0] == ONE_OF:
+                parent_ref = get_keyword(spec, KW_OF, None)
+                if parent_ref is not None:
+                    extract_symbols(parent_ref, deps)
+            elif not (isinstance(spec, str) and not isinstance(spec, Symbol) and spec.startswith(":")):
+                extract_symbols(spec, deps)
         extract_symbols(get_keyword(expr, KW_WHERE, None), deps)
         return DirectiveNode(name=name, expr=expr, dep_names=deps, kind=DirectiveKind.DEFTERM, source_order=order)
 
@@ -202,8 +210,10 @@ def parse_directive(expr: Any, order: int = 0) -> DirectiveNode:
         name = str(expr[1])
         if len(expr) > 2:
             extract_symbols(expr[2], deps)
-        if get_keyword(expr, KW_BIND, None) is not None:
+        bind_raw = get_keyword(expr, KW_BIND, None)
+        if bind_raw is not None:
             deps.add(str(expr[2]))
+            extract_symbols(bind_raw, deps)
         declared = get_keyword(expr, KW_USING, None)  # the rules its right-hand side resolves with
         if isinstance(declared, (list, tuple)):
             deps.update(str(s) for s in declared)
@@ -211,8 +221,10 @@ def parse_directive(expr: Any, order: int = 0) -> DirectiveNode:
 
     elif head == DEFTERM:
         name = str(expr[1])
-        if get_keyword(expr, KW_BIND, None) is not None:
+        bind_raw = get_keyword(expr, KW_BIND, None)
+        if bind_raw is not None:
             deps.add(str(expr[2]))
+            extract_symbols(bind_raw, deps)
         elif len(expr) >= 3 and not (isinstance(expr[2], str) and expr[2].startswith(":")):
             extract_symbols(expr[2], deps)
         return DirectiveNode(name=name, expr=expr, dep_names=deps, kind=DirectiveKind.DEFTERM, source_order=order)

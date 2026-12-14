@@ -1028,17 +1028,31 @@ def _parse_corpus_evidence(expr, document: str, absent_raw, forall_raw) -> Evide
 
 def get_keyword(expr: Sentence, keyword: str, default=None):
     """Extract a keyword argument from an expression."""
-    if not isinstance(expr, (list, tuple)):
+    if not isinstance(expr, (list, tuple)) or len(expr) < 2:
         return default
-    for i, item in enumerate(expr):
-        if item == keyword and i + 1 < len(expr):
+    i = len(expr) - 2
+    while i >= 0:
+        item = expr[i]
+        if not (isinstance(item, str) and not isinstance(item, Symbol) and item.startswith(":")):
+            break
+        if item == keyword:
             return expr[i + 1]
+        i -= 2
     return default
 
 
 # ============================================================
 # Matcher — rewriting machinery
 # ============================================================
+
+
+def _match_equal(a, b) -> bool:
+    """Type-aware equality for pattern matching: keeps Bool disjoint from Num and equates list/tuple."""
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_match_equal(x, y) for x, y in zip(a, b))
+    return bool(a == b)
 
 
 def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> dict | None:
@@ -1051,7 +1065,7 @@ def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> di
         bindings = {}
     if isinstance(pattern, Symbol) and str(pattern).startswith("?"):
         if pattern in bindings:
-            return bindings if bindings[pattern] == expr else None
+            return bindings if _match_equal(bindings[pattern], expr) else None
         return {**bindings, pattern: expr}
     if isinstance(pattern, (list, tuple)) and isinstance(expr, (list, tuple)):
         if pattern and isinstance(pattern[-1], Symbol) and str(pattern[-1]).startswith("?..."):
@@ -1065,7 +1079,7 @@ def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> di
                     return None
             rest = expr[len(fixed) :]
             if splat in bindings:
-                return bindings if bindings[splat] == rest else None
+                return bindings if _match_equal(bindings[splat], rest) else None
             return {**bindings, splat: rest}
         if len(pattern) != len(expr):
             return None
@@ -1074,7 +1088,7 @@ def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> di
             if bindings is None:
                 return None
         return bindings
-    if pattern == expr:
+    if _match_equal(pattern, expr):
         return bindings
     return None
 

@@ -40,6 +40,7 @@ from .lang import (
     KW_WHERE,
     KW_WITH,
     ONE_OF,
+    QUOTE,
     SILENCE,
     Evidence,
     PGStringParser,
@@ -52,6 +53,7 @@ from .lang import (
 )
 from .types import (
     ANY,
+    BUILTIN_OPERATORS,
     FIRED,
     REST_C,
     SYM,
@@ -129,6 +131,7 @@ class DslLoader:
         self.typing = TypeState()
         self._derived: dict[str, object] = {}  # a derive's value, handed over by the engine
         self._rules: dict[str, list] = {}  # an undeclared function's rewrite rules, for its inferred type
+        self._rule_owners: dict[str, tuple[str, tuple]] = {}  # axiom_name -> (head, rule)
 
     def load_source(self, source: str) -> Silence:
         """Parse source text and execute every directive in it."""
@@ -165,12 +168,14 @@ class DslLoader:
             if bind_raw is not None:
                 ref = str(expr[2])
                 bindings = _parse_bindings(bind_raw)
+                if ref in engine.axioms:
+                    self._check_bindings(name, ref, bindings)
                 wff = engine.instantiate(ref, bindings)
             else:
                 wff = expr[2]
             declared = get_keyword(expr, KW_USING, None)  # the rules its right-hand side resolves with
             engine.introduce_axiom(name, wff, self.resolve_origin(expr), [str(s) for s in declared or ()])
-            self._infer_function(wff)  # the rule joins its head's signature before its own body is checked
+            self._infer_function(wff, rule_name=name)  # the rule joins its head's signature before its own body is checked
             self._type_axiom(name, wff, get_keyword(expr, KW_TYPES, None))
 
         elif head == DEFTERM:
@@ -179,8 +184,15 @@ class DslLoader:
             if bind_raw is not None:
                 ref = str(expr[2])
                 bindings = _parse_bindings(bind_raw)
+                if ref in engine.axioms:
+                    self._check_bindings(name, ref, bindings)
                 defn = engine.instantiate(ref, bindings)
-            elif len(expr) < 3 or (isinstance(expr[2], str) and expr[2].startswith(":")):
+            elif len(expr) < 3 or (
+                isinstance(expr[2], str)
+                and not isinstance(expr[2], Symbol)
+                and expr[2].startswith(":")
+                and (len(expr) - 2) % 2 == 0
+            ):
                 defn = None
             else:
                 defn = expr[2]
@@ -253,7 +265,15 @@ class DslLoader:
                             )
             self._derived.pop(name, None)
             engine.derive(name, wff, using, written)
-            self._type_derive(name, wff, rule, get_keyword(expr, KW_TYPE, None), get_keyword(expr, KW_EXPECT, None))
+            self._type_derive(
+                name,
+                wff,
+                rule,
+                get_keyword(expr, KW_TYPE, None),
+                get_keyword(expr, KW_EXPECT, None),
+                using=using,
+                written=written,
+            )
 
         elif head == DIFF:
             engine.register_diff(str(expr[1]), str(get_keyword(expr, KW_REPLACE)), str(get_keyword(expr, KW_WITH)))
@@ -305,70 +325,150 @@ class DslLoader:
     def _narrows(inferred: NodeType, declared: Type) -> bool:
         """A value of a refinement's or subset enumeration's base type may belong to it:
         whether it does is decided by its value, not its type."""
-        narrowing = declared.where is not None or (declared.members is not None and declared.base is not None)
-        return narrowing and declared.base is not None and assignable(inferred, declared.base)
+        u: "Type | None" = declared
+        while u is not None and (u.where is not None or (u.members is not None and u.base is not None)):
+            if u.base is not None and assignable(inferred, u.base):
+                return True
+            u = u.base
+        return False
 
-    def _check_member(self, name: str, value: object, inferred: NodeType, declared: Type) -> None:
+    @staticmethod
+    def _unwrap_quote(value: object) -> "tuple[object, bool]":
+        if isinstance(value, (list, tuple)) and len(value) == 2 and value[0] == QUOTE:
+            return value[1], True
+        return value, False
+
+    def _is_computed_call(self, value: object) -> bool:
+        """True if *value* is a non-record compound expression whose head is an operator,
+        special form, or known function/term — i.e., an unevaluated call AST rather than a list literal."""
+        if not isinstance(value, (list, tuple)) or not value or _keyword_list(value):
+            return False
+        head = value[0]
+        if not isinstance(head, Symbol):
+            return False
+        s = str(head)
+        if s in BUILTIN_OPERATORS or head in self._engine.env:
+            return True
+        nt = self.typing.nodes.get(s)
+        return nt is not None and nt.type.is_fn
+
+    def _check_member(
+        self, name: str, value: object, inferred: NodeType, declared: Type, *, evaluated: bool = False
+    ) -> None:
         """Whether a declared node's value belongs to its type: assignable (or of the
         base a refinement or subset narrows), a member of every enumeration on its
         chain, and satisfying every refinement's predicate on its chain; and so is
         every field of a record and every element of a list in it, however deep."""
+        if declared.is_union:
+            # A value belongs to a union if it satisfies at least one branch completely;
+            # if the expression's static type is itself a union (e.g. an `if`), check its evaluated value.
+            check_val, check_inf, check_eval = value, inferred, evaluated
+            if inferred.type.is_union and assignable(inferred, declared):
+                resolved = self._holds(value)
+                if isinstance(resolved, Exception):
+                    return
+                check_val, check_inf, check_eval = resolved, NodeType(type_of_value(resolved)), True
+            saved = list(self.typing.errors.get(name, ()))
+            best_new: list[str] | None = None
+            for branch in declared.args:
+                self.typing.errors[name] = list(saved)
+                self._check_member(name, check_val, check_inf, branch, evaluated=check_eval)
+                new_errs = self.typing.errors[name][len(saved) :]
+                if not new_errs:
+                    if saved:
+                        self.typing.errors[name] = saved
+                    else:
+                        self.typing.errors.pop(name, None)
+                    return
+                if best_new is None or len(new_errs) < len(best_new):
+                    best_new = new_errs
+            self.typing.errors[name] = saved + (best_new or [f"value {_show(value)} is {inferred}, declared {declared}"])
+            return
         if not assignable(inferred, declared) and not self._narrows(inferred, declared):
             self.typing.error(name, f"value {_show(value)} is {inferred}, declared {declared}")
             return
         self._check_chain(name, value, declared, "")
-        self._check_parts(name, value, declared, "")
+        self._check_parts(name, value, declared, "", literal=evaluated)
 
     def _check_chain(self, name: str, value: object, declared: Type, at: str) -> None:
         """A value is a member of every enumeration on its type's chain and satisfies every
         refinement's predicate on it; ``at`` names the field it is, when it is one."""
         prefix = f"field {at}: " if at else ""
-        resolved = self._holds(value) if isinstance(value, Symbol) else value
+        unwrapped, was_quoted = self._unwrap_quote(value)
+        resolved = self._holds(value) if isinstance(value, (Symbol, list, tuple)) else value
+        if isinstance(resolved, Exception):
+            resolved = unwrapped if was_quoted else value
         t: "Type | None" = declared
         while t is not None:
             if t.members is not None and str(resolved) not in t.members:
                 self.typing.error(name, f"{prefix}value {value} is not a member of {t} ({', '.join(t.members)})")
             if t.where is not None:
-                holds = self._holds(substitute(t.where, {Symbol("?x"): value}))
+                holds = self._holds(substitute(t.where, {Symbol("?x"): unwrapped if was_quoted else value}))
                 if holds is not True:
                     self.typing.error(name, f"{prefix}value {value} does not satisfy {t}'s :where")
             t = t.base
 
-    def _check_parts(self, name: str, value: object, declared: Type, at: str) -> None:
+    def _check_parts(self, name: str, value: object, declared: Type, at: str, literal: bool = False) -> None:
         """A record's fields, each by its field's type, and a list's elements, each by the element type."""
         rep = declared.representation
-        if rep.is_record and isinstance(value, (list, tuple)) and _keyword_list(value):
-            fields = {str(value[i])[1:]: value[i + 1] for i in range(0, len(value), 2)}
+        unwrapped, was_quoted = self._unwrap_quote(value)
+        is_lit = literal or was_quoted
+        if rep.is_record and isinstance(unwrapped, (list, tuple)) and _keyword_list(unwrapped):
+            fields = {str(unwrapped[i])[1:]: unwrapped[i + 1] for i in range(0, len(unwrapped), 2)}
             for label, field_type in zip(rep.labels, rep.args):
                 if label in fields:
-                    self._check_part(name, fields[label], field_type, f"{at} :{label}".strip())
-        elif rep.is_list and isinstance(value, (list, tuple)) and not _keyword_list(value):
-            for i, item in enumerate(value):
-                self._check_part(name, item, element(rep), f"{at}[{i}]")
+                    self._check_part(name, fields[label], field_type, f"{at} :{label}".strip(), literal=is_lit)
+        elif (
+            rep.is_list
+            and isinstance(unwrapped, (list, tuple))
+            and not _keyword_list(unwrapped)
+            and (is_lit or not self._is_computed_call(unwrapped))
+        ):
+            for i, item in enumerate(unwrapped):
+                self._check_part(name, item, element(rep), f"{at}[{i}]", literal=is_lit)
 
-    def _check_part(self, name: str, value: object, declared: Type, at: str) -> None:
+    def _check_part(self, name: str, value: object, declared: Type, at: str, literal: bool = False) -> None:
         """A field or an element, checked as a value of its own; a record or a list in it is
         checked part by part, so what is wrong is named where it is."""
         rep = declared.representation
-        if rep.is_record and isinstance(value, (list, tuple)) and _keyword_list(value):
-            present = {str(value[i])[1:] for i in range(0, len(value), 2)}
+        unwrapped, was_quoted = self._unwrap_quote(value)
+        is_lit = literal or was_quoted
+        if rep.is_record and isinstance(unwrapped, (list, tuple)) and _keyword_list(unwrapped):
+            present = {str(unwrapped[i])[1:] for i in range(0, len(unwrapped), 2)}
             for label in rep.labels:
                 if label not in present:
                     self.typing.error(name, f"field {at}: has no :{label}, declared {declared}")
-        elif not (rep.is_list and isinstance(value, (list, tuple)) and not _keyword_list(value)):
-            # A member names its enumeration; any other part is the data it is
-            known = self.typing.nodes.get(str(value)) if isinstance(value, Symbol) else None
-            inferred = known or NodeType(type_of_value(value))
+        elif not (rep.is_list and isinstance(unwrapped, (list, tuple)) and not _keyword_list(unwrapped)):
+            # A member names its enumeration; any other part is the data it is (or a computed expression)
+            if not is_lit and isinstance(unwrapped, (list, tuple)) and not _keyword_list(unwrapped):
+                inferred = infer(unwrapped, self.typing.env(), [])
+            else:
+                known = self.typing.nodes.get(str(unwrapped)) if isinstance(unwrapped, Symbol) else None
+                inferred = known or NodeType(type_of_value(unwrapped))
             if not assignable(inferred, declared) and not self._narrows(inferred, declared):
                 self.typing.error(name, f"field {at}: value {_shown(value)} is {inferred.type}, declared {declared}")
                 return
         self._check_chain(name, value, declared, at)
-        self._check_parts(name, value, declared, at)
+        self._check_parts(name, value, declared, at, literal=is_lit)
 
     def _holds(self, expr: object) -> object:
         try:
             return self._engine.evaluate(expr)
         except Exception as e:  # noqa: BLE001 — a predicate that cannot evaluate does not hold
+            return e
+
+    def _holds_in_derive(self, expr: object, using: "list[str] | None", written: "list[str] | None") -> object:
+        """Evaluate an implication antecedent under the same :using scope as ``engine.derive``."""
+        if not self._engine.strict_derive or using is None:
+            return self._holds(expr)
+        try:
+            expanded = self._engine._with_declared_rules(using)
+            rules_from = expanded
+            all_sources = expanded + [s for s in (written or ()) if s not in expanded]
+            restricted_env = self._engine._build_restricted_env(all_sources)
+            axiom_scope = self._engine._collect_using_rules(rules_from)
+            return self._engine._eval(expr, restricted_env, axiom_scope=axiom_scope, restricted=True)
+        except Exception as e:  # noqa: BLE001 — an antecedent that cannot evaluate does not hold
             return e
 
     def _type_axiom(self, name: str, wff: object, types_raw: Any) -> None:
@@ -387,7 +487,7 @@ class DslLoader:
         for message in errors:
             self.typing.error(name, message)
 
-    def _infer_function(self, wff: object) -> None:
+    def _infer_function(self, wff: object, rule_name: str = "") -> None:
         """A term with no declared type that heads rewrite rules is a function whose
         type is inferred from those rules (``infer_signature``), re-inferred as each
         rule arrives."""
@@ -397,15 +497,40 @@ class DslLoader:
         if not (isinstance(pattern, (list, tuple)) and pattern and isinstance(pattern[0], Symbol)):
             return
         head = str(pattern[0])
-        if head.startswith("?"):
+        if head.startswith("?") or head in BUILTIN_OPERATORS:
             return
         existing = self.typing.nodes.get(head)
         if existing is not None and existing.declared:
             return
         rules = self._rules.setdefault(head, [])
-        rules.append((list(pattern[1:]), wff[2]))
+        rule = (list(pattern[1:]), wff[2])
+        rules.append(rule)
+        if rule_name:
+            self._rule_owners[rule_name] = (head, rule)
         self.typing.nodes[head] = NodeType(fn((Type(REST_C, args=(ANY,)),), ANY))  # while its rules infer
         self.typing.nodes[head] = NodeType(infer_signature(rules, self.typing.nodes))
+
+    def forget(self, name: str) -> None:
+        """Remove a retracted node and any rewrite rules it contributed."""
+        self.typing.forget(name)
+        self._rules.pop(name, None)
+        owner = self._rule_owners.pop(name, None)
+        if owner is not None:
+            head, rule = owner
+            rules = self._rules.get(head)
+            if rules is not None:
+                try:
+                    rules.remove(rule)
+                except ValueError:
+                    pass
+                existing = self.typing.nodes.get(head)
+                if not rules:
+                    del self._rules[head]
+                    if existing is not None and not existing.declared:
+                        self.typing.nodes.pop(head, None)
+                elif existing is None or not existing.declared:
+                    self.typing.nodes[head] = NodeType(fn((Type(REST_C, args=(ANY,)),), ANY))
+                    self.typing.nodes[head] = NodeType(infer_signature(rules, self.typing.nodes))
 
     def _check_bindings(self, name: str, rule: str, bindings: dict) -> None:
         """Every value a :bind gives an axiom's typed ?-variable must be of that type."""
@@ -416,10 +541,24 @@ class DslLoader:
                 continue
             errors: list[str] = []
             t = infer(value, self.typing.env(), errors)
-            if not assignable(t, target):
+            for message in errors:
+                self.typing.error(name, message)
+            if not assignable(t, target) and not self._narrows(t, target):
                 self.typing.error(name, f"{var} of {rule} is {target}, bound to {value}: {t}")
+                continue
+            self._check_chain(name, value, target, "")
+            self._check_parts(name, value, target, "")
 
-    def _type_derive(self, name: str, wff: Any, rule: "str | None", type_name: object, expect: object) -> None:
+    def _type_derive(
+        self,
+        name: str,
+        wff: Any,
+        rule: "str | None",
+        type_name: object,
+        expect: object,
+        using: "list[str] | None" = None,
+        written: "list[str] | None" = None,
+    ) -> None:
         """Type a derive's formula and its value, and classify a rule application's outcome."""
         errors: list[str] = []
         inferred = infer(wff, self.typing.env(), errors)
@@ -431,7 +570,11 @@ class DslLoader:
                 self.typing.error(name, f"formula is {inferred}, declared {declared}")
             elif name in self._derived:
                 value = self._derived[name]
-                self._check_member(name, value, NodeType(type_of_value(value)), declared)
+                if self._is_computed_call(value):
+                    val_type = infer(value, self.typing.env(), [])
+                    self._check_member(name, value, val_type, declared, evaluated=False)
+                else:
+                    self._check_member(name, value, NodeType(type_of_value(value)), declared, evaluated=True)
         self.typing.nodes[name] = NodeType(declared, declared=True) if declared is not None else inferred
 
         if expect is not None:
@@ -439,14 +582,14 @@ class DslLoader:
                 self.typing.error(name, f":expect {expect} is not an outcome ({', '.join(OUTCOMES)})")
             else:
                 self.typing.expectations[name] = str(expect)
-        is_rule = rule is not None and isinstance(wff, (list, tuple)) and len(wff) == 3 and wff[0] == IMPLIES
+        is_rule = rule is not None and isinstance(wff, (list, tuple)) and len(wff) >= 3 and wff[0] == IMPLIES
         if not is_rule:
             if expect is not None:
                 self.typing.error(name, ":expect on a derive that applies no implication rule")
             return
-        antecedent = self._holds(wff[1])
+        premises = [self._holds_in_derive(p, using, written) for p in wff[1:-1]]
         value = self._derived.get(name)
-        if isinstance(antecedent, Exception) or not antecedent:
+        if any(isinstance(p, Exception) or not p for p in premises):
             outcome = VACUOUS
         elif value is False or value is None:
             outcome = VIOLATED
@@ -467,12 +610,20 @@ class DslLoader:
         base: "Type | None" = ANY
         prefix = name.rsplit(".", 1)[0] + "." if "." in name else ""
 
-        def qualified(m: object) -> str:
-            return str(m) if "." in str(m) or not prefix else prefix + str(m)
+        def qualified(m: object, pfx: str = prefix) -> str:
+            return str(m) if "." in str(m) or not pfx else pfx + str(m)
 
         if isinstance(spec, (list, tuple)) and spec and spec[0] == ONE_OF:
             parent_expr = get_keyword(spec, KW_OF, None)
-            listed = [m for m in spec[1:] if not (isinstance(m, str) and m.startswith(":")) and m is not parent_expr]
+            listed: list = []
+            i = 1
+            while i < len(spec):
+                item = spec[i]
+                if isinstance(item, str) and not isinstance(item, Symbol) and item.startswith(":"):
+                    i += 2
+                    continue
+                listed.append(item)
+                i += 1
             if parent_expr is None:
                 members, base = tuple(qualified(m) for m in listed), SYM
             else:
@@ -481,7 +632,8 @@ class DslLoader:
                     self.typing.error(name, f":of {parent_expr} is not an enumeration")
                     members, base = tuple(qualified(m) for m in listed), SYM
                 else:
-                    members, base = tuple(str(m) for m in listed), parent
+                    parent_prefix = parent.name.rsplit(".", 1)[0] + "." if "." in parent.name else prefix
+                    members, base = tuple(qualified(m, parent_prefix) for m in listed), parent
                     strangers = [m for m in members if m not in parent.members]
                     if strangers:
                         self.typing.error(name, f"{', '.join(strangers)} not members of {parent}")
@@ -496,10 +648,13 @@ class DslLoader:
         order_raw = get_keyword(expr, KW_ORDER, None)
         order = None
         if order_raw is not None:
-            order = tuple(qualified(m) for m in order_raw if str(m) != "<")
-            if members is None or set(order) != set(members) or base != SYM:
+            if not isinstance(order_raw, (list, tuple)):
                 self.typing.error(name, ":order lists exactly the members of an enumeration that is not a subset")
-                order = None
+            else:
+                order = tuple(qualified(m) for m in order_raw if str(m) != "<")
+                if members is None or len(order) != len(members) or set(order) != set(members) or base != SYM:
+                    self.typing.error(name, ":order lists exactly the members of an enumeration that is not a subset")
+                    order = None
         t = Type(name, base=base, members=members, order=order, where=get_keyword(expr, KW_WHERE, None))
         self.typing.types[name] = t
         self._engine.introduce_term(name, None, origin)
