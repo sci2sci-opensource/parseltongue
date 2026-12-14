@@ -125,12 +125,12 @@ class NavList(list):
 
 
 def _to_nav(expr) -> NavList | Any:
-    """Recursively convert plain lists to NavLists."""
-    if not isinstance(expr, list):
+    """Recursively convert plain lists and tuples to NavLists."""
+    if not isinstance(expr, (list, tuple)):
         return expr
     nav = NavList(expr)
     for i, item in enumerate(nav):
-        if isinstance(item, list):
+        if isinstance(item, (list, tuple)):
             nav[i] = _to_nav(item)
     return nav
 

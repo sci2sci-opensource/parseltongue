@@ -138,12 +138,10 @@ def _scope_matches(entry_scope: ExpansionScope, query_scope: ExpansionScope) -> 
     """Check if an entry's scope is compatible with the requested scope.
 
     UNIVERSAL entries match everything.
-    DOCUMENTS entries match DOCUMENTS and UNIVERSAL queries.
-    META entries match META and UNIVERSAL queries.
+    DOCUMENTS entries match DOCUMENTS queries.
+    META entries match META queries.
     """
     if entry_scope == ExpansionScope.UNIVERSAL:
-        return True
-    if query_scope == ExpansionScope.UNIVERSAL:
         return True
     return entry_scope == query_scope
 

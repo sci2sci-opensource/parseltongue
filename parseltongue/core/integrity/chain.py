@@ -88,7 +88,9 @@ class IntegrityResult:
 
     @property
     def is_clean(self) -> bool:
-        """True when every block is VALID."""
+        """True when every block is VALID and no misordering or duplicates exist."""
+        if self.misordered or self.duplicates:
+            return False
         return all(b.status == BlockStatus.VALID for b in self.blocks.values())
 
     @property
@@ -118,6 +120,11 @@ def check_chain(source_blocks: list[str], stored: dict[int, tuple[str, str]]) ->
     result = IntegrityResult(chain=expected)
 
     if not source_blocks:
+        for extra_bn in sorted(stored):
+            stored_hash, comp_content = stored[extra_bn]
+            result.blocks[extra_bn] = BlockIntegrity(
+                BlockStatus.INVALID, "", comp_content, stored_hash=stored_hash
+            )
         return result
 
     chain_broken = False
@@ -138,5 +145,12 @@ def check_chain(source_blocks: list[str], stored: dict[int, tuple[str, str]]) ->
                 BlockStatus.INVALID, source_blocks[block_num], comp_content, stored_hash=stored_hash
             )
             chain_broken = True
+
+    # Flag deleted trailing blocks present in stored but removed from source
+    for extra_bn in sorted(bn for bn in stored if bn >= len(source_blocks)):
+        stored_hash, comp_content = stored[extra_bn]
+        result.blocks[extra_bn] = BlockIntegrity(
+            BlockStatus.INVALID, "", comp_content, stored_hash=stored_hash
+        )
 
     return result

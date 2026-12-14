@@ -167,12 +167,18 @@ class SearchDocument:
         orig_text = doc.original_text
         vocab_id = self.vocab.id
 
-        # Line start offsets in original text.
-        line_starts = array(U32, [0])
-        pos = orig_text.find("\n")
-        while pos != -1:
-            line_starts.append(pos + 1)
-            pos = orig_text.find("\n", pos + 1)
+        # Line start offsets in original text — aligned with splitlines(),
+        # including a trailing empty-line offset when text ends with a line break.
+        raw_lines = orig_text.splitlines(keepends=True)
+        line_starts = array(U32)
+        offset = 0
+        for raw in raw_lines:
+            line_starts.append(offset)
+            offset += len(raw)
+        if not line_starts:
+            line_starts.append(0)
+        elif raw_lines and raw_lines[-1] != raw_lines[-1].splitlines()[0]:
+            line_starts.append(offset)
         self._line_starts = line_starts
         n_lines = len(line_starts)
 

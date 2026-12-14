@@ -98,21 +98,11 @@ class DocumentCorpusVerifier:
         from ..search_engine.engine import compose_satisfies
         from ..search_engine.select import is_ignored
 
-        claim = evidence.claims[0] if evidence.claims else None
-        if not isinstance(claim, QueryClaim):
+        claims = [c for c in evidence.claims if isinstance(c, QueryClaim)]
+        if not claims:
             return evidence
         scope = evidence.document
         excludes = tuple(evidence.source.excludes) if isinstance(evidence.source, CorpusSource) else ()
-
-        result: dict = {
-            "query": claim.query,
-            "polarity": claim.polarity,
-            "satisfies": claim.satisfies,
-            "scope": scope,
-            "excludes": list(excludes),
-            "corpus": "registered-documents",
-            "verified": False,
-        }
 
         qe = self._query_engine()
         in_scope = {
@@ -120,8 +110,20 @@ class DocumentCorpusVerifier:
         }
         scoped_docs = sorted(name for name in in_scope if not is_ignored(name, excludes))
         if not scoped_docs:
-            result["reason"] = f"no registered documents match scope '{scope}' — nothing to quantify over"
-            return replace(evidence, verification=[result], verified=False)
+            results = [
+                {
+                    "query": c.query,
+                    "polarity": c.polarity,
+                    "satisfies": c.satisfies,
+                    "scope": scope,
+                    "excludes": list(excludes),
+                    "corpus": "registered-documents",
+                    "verified": False,
+                    "reason": f"no registered documents match scope '{scope}' — nothing to quantify over",
+                }
+                for c in claims
+            ]
+            return replace(evidence, verification=results, verified=False)
 
         def _scoped(form):
             composed = (Symbol("in"), scope, form) if scope else form
@@ -129,29 +131,49 @@ class DocumentCorpusVerifier:
             return {k: v for k, v in posting.items() if not is_ignored(k[0], excludes)}
 
         parse = PGStringParser.translate
-        try:
-            matches = _scoped(parse(claim.query))
-            if claim.polarity == "forall":
-                satisfied = _scoped(compose_satisfies(parse(claim.query), parse(claim.satisfies or "")))
-                violations = {k: v for k, v in matches.items() if k not in satisfied}
-            else:
-                violations = matches
-        except Exception as exc:  # malformed query — refuse, never certify
-            result["reason"] = f"query evaluation failed: {exc}"
-            return replace(evidence, verification=[result], verified=False)
-
-        result["checked_files"] = len(scoped_docs)
-        result["content_hashes"] = {
+        content_hashes = {
             name: self._doc_index.documents[name].content_hash
             for name in scoped_docs
             if name in self._doc_index.documents
         }
+        results: list[dict] = []
+        all_verified = True
+        for claim in claims:
+            result: dict = {
+                "query": claim.query,
+                "polarity": claim.polarity,
+                "satisfies": claim.satisfies,
+                "scope": scope,
+                "excludes": list(excludes),
+                "corpus": "registered-documents",
+                "verified": False,
+            }
+            try:
+                matches = _scoped(parse(claim.query))
+                if claim.polarity == "forall":
+                    satisfied = _scoped(compose_satisfies(parse(claim.query), parse(claim.satisfies or "")))
+                    violations = {k: v for k, v in matches.items() if k not in satisfied}
+                else:
+                    violations = matches
+            except Exception as exc:  # malformed query — refuse, never certify
+                result["reason"] = f"query evaluation failed: {exc}"
+                results.append(result)
+                all_verified = False
+                continue
 
-        if violations:
-            rows = sorted(violations.items())[: self._counter_example_cap]
-            result["counter_examples"] = [[doc, line, str(p.get("context", "")).rstrip()] for (doc, line), p in rows]
-            result["reason"] = f"{len(violations)} match(es) breach the claim"
-            return replace(evidence, verification=[result], verified=False)
+            result["checked_files"] = len(scoped_docs)
+            result["content_hashes"] = dict(content_hashes)
 
-        result["verified"] = True
-        return replace(evidence, verification=[result], verified=True)
+            if violations:
+                rows = sorted(violations.items())[: self._counter_example_cap]
+                result["counter_examples"] = [
+                    [doc, line, str(p.get("context", "")).rstrip()] for (doc, line), p in rows
+                ]
+                result["reason"] = f"{len(violations)} match(es) breach the claim"
+                results.append(result)
+                all_verified = False
+            else:
+                result["verified"] = True
+                results.append(result)
+
+        return replace(evidence, verification=results, verified=all_verified)

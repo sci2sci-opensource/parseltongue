@@ -428,7 +428,9 @@ class DocumentIndex:
 
         for i, doc_meta in enumerate(meta.get("documents", [])):
             name = doc_meta["name"]
-            original = original_texts.get(name, "")
+            if name not in original_texts:
+                continue
+            original = original_texts[name]
             saved_hash = saved_hashes.get(name, "")
             current_hash = _content_hash(original) if original else ""
 
@@ -622,17 +624,10 @@ class DocumentIndex:
         results = []
         documents = self.documents  # grab once — COW safe
         for name, doc in documents.items():
-            start, end, strategy = doc.find(norm_query)
-            if start == -1:
+            matches = doc.find_all(norm_query)
+            if not matches:
                 continue
-            # Find all occurrences, not just the first
-            offset = 0
-            text = doc.normalized_text
-            qlen = len(norm_query)
-            while offset <= len(text) - qlen:
-                pos = text.find(norm_query, offset)
-                if pos == -1:
-                    break
+            for pos, _end, _strategy in matches:
                 orig_pos = doc.position_map[pos] if pos < len(doc.position_map) else pos
                 line = doc.original_text[:orig_pos].count("\n") + 1
                 line_start = doc.original_text.rfind("\n", 0, orig_pos) + 1
@@ -650,7 +645,6 @@ class DocumentIndex:
                         "context": context,
                     }
                 )
-                offset = pos + 1
                 if len(results) >= max_results:
                     break
             if len(results) >= max_results:

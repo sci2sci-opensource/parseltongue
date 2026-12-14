@@ -583,11 +583,15 @@ class LazyLoader(Loader):
 
         # Phase 4: Topological execution — engine patches + delegates per directive
         executed: set[str] = set()
+        executed_ids: set[int] = set()
         visiting: set[str] = set()
 
         def _execute_node(node: DirectiveNode) -> bool:
             assert node.name is not None
-            if node.name in executed:
+            if system.engine.overridable:
+                if id(node) in executed_ids:
+                    return True
+            elif node.name in executed:
                 return True
             if node.name in self._failed_names:
                 return False
@@ -623,6 +627,7 @@ class LazyLoader(Loader):
                 else:
                     _execute_directive(system.engine, node.expr)
                 executed.add(node.name)
+                executed_ids.add(id(node))
                 if self._result:
                     self._result.loaded.add(node)
                 return True
@@ -719,13 +724,28 @@ class LazyLoader(Loader):
         assert self._result is not None, "hot_patch requires a prior load"
         engine = self._result.system.engine
 
-        # Find names defined in changed files
+        # Re-register any changed non-.pltg document files first (even when no .pltg changed)
+        changed_pltg_files: list[str] = []
+        for f in changed_files:
+            if not f.endswith(".pltg"):
+                try:
+                    content = self.fs.read_text(f)
+                    for doc_name in list(engine.documents):
+                        if f.endswith(doc_name) or Path(f).stem == doc_name or Path(f).name == doc_name:
+                            engine.register_document(doc_name, content)
+                            break
+                except OSError:
+                    pass
+            else:
+                changed_pltg_files.append(f)
+
+        # Find names defined in changed .pltg files
         changed_names: set[str] = set()
         for name, info in node_index.items():
             if info.get("source_file", "") in changed_files:
                 changed_names.add(name)
 
-        if not changed_names:
+        if not changed_names and not changed_pltg_files:
             return set()
 
         # Retract old definitions
@@ -735,27 +755,20 @@ class LazyLoader(Loader):
             except KeyError:
                 pass
 
-        # Build a LoaderEngine wrapping the live engine
+        # Build a LoaderEngine wrapping the live engine, preserving alias tables
         loader_engine = LoaderEngine(inner=engine)
+        if getattr(self, "_engine", None) is not None:
+            loader_engine.module_aliases.update(self._engine.module_aliases)
+            loader_engine.entity_aliases.update(self._engine.entity_aliases)
+            loader_engine.names_to_modules.update(self._engine.names_to_modules)
 
         # Restore module aliases from node_index (infer from dotted names)
         for name in node_index:
             if "." in name:
                 module = name.rsplit(".", 1)[0]
-                loader_engine.names_to_modules[name] = module
+                loader_engine.names_to_modules.setdefault(name, module)
 
-        for f in changed_files:
-            if not f.endswith(".pltg"):
-                # Document file — re-register
-                try:
-                    content = self.fs.read_text(f)
-                    for doc_name in list(engine.documents):
-                        if f.endswith(doc_name) or Path(f).stem == doc_name:
-                            engine.register_document(doc_name, content)
-                            break
-                except OSError:
-                    pass
-                continue
+        for f in changed_pltg_files:
 
             try:
                 content = self.fs.read_text(f)
