@@ -319,7 +319,10 @@ class HologramSystem:
         __slots__ = ()
 
         def key(self, form):
-            return form[1]
+            for slot in form[1:]:
+                if isinstance(slot, (list, tuple)) and len(slot) > 1:
+                    return slot[1]
+            return ""
 
     class _HnPostingMorphism:
         """PostingMorphism: posting <-> hn forms.

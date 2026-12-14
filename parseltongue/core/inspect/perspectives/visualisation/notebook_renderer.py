@@ -1109,11 +1109,11 @@ document.addEventListener('DOMContentLoaded', function() {
         'id="btn-source" class="px-3 py-1 rounded-lg text-xs bg-surface0 text-subtext hover:bg-surface1"',
     )
 
-    # 2. Inject Notebook view div before Source view
+    # 2. Inject Notebook view div placeholder before Source view (substituted via Template so $ in prose is untouched)
     notebook_view = (
         '  <!-- Notebook View -->\n'
         '  <div id="notebook-view" class="p-4 overflow-visible">\n'
-        f'    <div id="notebook-container" class="max-w-[min(860px,90vw)] mx-auto">{notebook_html}</div>\n'
+        '    <div id="notebook-container" class="max-w-[min(860px,90vw)] mx-auto">$notebook_html</div>\n'
         '  </div>\n\n'
     )
     base = base.replace('  <!-- Source View -->', notebook_view + '  <!-- Source View -->')
@@ -1157,17 +1157,21 @@ document.addEventListener('DOMContentLoaded', function() {
 
     from parseltongue.core.theme import VIZ_TYPOGRAPHY, css_variables
 
+    def _safe_json(obj: Any) -> str:
+        return json.dumps(obj, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
     tmpl = Template(base)
     return tmpl.safe_substitute(
         palette_css=css_variables(include_viz=True),
         base_css=VIZ_TYPOGRAPHY,
         title=_html_escape(title),
-        data_json=json.dumps(items, separators=(",", ":")),
-        structure_json=json.dumps(structure_items, separators=(",", ":")),
-        layers_json=json.dumps(layers_data, separators=(",", ":")),
-        taint_json=json.dumps(taint_result.to_json(), separators=(",", ":")),
-        health_json=json.dumps(_health_index(screen), separators=(",", ":")),
-        coverage_json=json.dumps(_coverage_rows(coverage), separators=(",", ":")),
+        notebook_html=notebook_html,
+        data_json=_safe_json(items),
+        structure_json=_safe_json(structure_items),
+        layers_json=_safe_json(layers_data),
+        taint_json=_safe_json(taint_result.to_json()),
+        health_json=_safe_json(_health_index(screen)),
+        coverage_json=_safe_json(_coverage_rows(coverage)),
         form_type="ln",
         item_count=str(len(items)),
         core_js=core_js,

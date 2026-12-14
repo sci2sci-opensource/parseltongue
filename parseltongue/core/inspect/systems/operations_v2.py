@@ -132,23 +132,43 @@ class OperationsSystemV2:
 
     # ── Pointer regime: set operations ──
 
-    def _fast_and(self, args: list) -> list | None:
-        a, b = self._resolve_pair(args)
-        if a is None or b is None:
+    def _resolve_lists(self, args: list) -> list[list] | None:
+        if not args:
             return None
-        return self._view(a).intersect(self._view(b))
+        resolved: list[list] = []
+        for arg in args:
+            xs = self._resolve_arg(arg)
+            if not isinstance(xs, list):
+                return None
+            resolved.append(xs)
+        return resolved
+
+    def _fast_and(self, args: list) -> list | None:
+        lists = self._resolve_lists(args)
+        if not lists:
+            return None
+        acc = lists[0]
+        for nxt in lists[1:]:
+            acc = self._view(acc).intersect(self._view(nxt))
+        return acc
 
     def _fast_or(self, args: list) -> list | None:
-        a, b = self._resolve_pair(args)
-        if a is None or b is None:
+        lists = self._resolve_lists(args)
+        if not lists:
             return None
-        return self._view(a).union(self._view(b))
+        acc = lists[0]
+        for nxt in lists[1:]:
+            acc = self._view(acc).union(self._view(nxt))
+        return acc
 
     def _fast_not(self, args: list) -> list | None:
-        a, b = self._resolve_pair(args)
-        if a is None or b is None:
+        lists = self._resolve_lists(args)
+        if not lists:
             return None
-        return self._view(a).difference(self._view(b))
+        acc = lists[0]
+        for nxt in lists[1:]:
+            acc = self._view(acc).difference(self._view(nxt))
+        return acc
 
     # ── Vectorized regime ──
 

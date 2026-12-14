@@ -268,7 +268,7 @@ class AsciiPerspective(Perspective[Ascii]):
     def render_form(self, form: list) -> "Ascii":
         """Render a single display form (sr-fmt, ln-fmt, dx-fmt, hn-fmt)."""
         tag = str(form[0]).rsplit(".", 1)[-1] if "." in str(form[0]) else str(form[0])
-        fields = form[1:]
+        fields = form[2:] if tag.endswith("-fmt") else form[1:]
         if tag == "sr-fmt":
             # (sr-fmt doc line ctx callers)
             doc, line = str(fields[0]), str(fields[1])
@@ -320,7 +320,7 @@ class AsciiPerspective(Perspective[Ascii]):
         if tag == "sr-fmt":
             rows = []
             for f in forms:
-                fields = f[1:]
+                fields = f[2:]
                 doc, line = str(fields[0]), str(fields[1])
                 ctx = str(fields[2]) if len(fields) > 2 else ""
                 callers = fields[3] if len(fields) > 3 else []
@@ -335,7 +335,7 @@ class AsciiPerspective(Perspective[Ascii]):
         if tag == "ln-fmt":
             rows = []
             for f in forms:
-                fields = f[1:]
+                fields = f[2:]
                 name = str(fields[0])
                 kind = str(fields[1]) if len(fields) > 1 else ""
                 value = str(fields[2]) if len(fields) > 2 else ""
@@ -346,7 +346,7 @@ class AsciiPerspective(Perspective[Ascii]):
         if tag == "dx-fmt":
             rows = []
             for f in forms:
-                fields = f[1:]
+                fields = f[2:]
                 name = str(fields[0])
                 cat = str(fields[1]) if len(fields) > 1 else ""
                 kind = str(fields[2]) if len(fields) > 2 else ""
@@ -357,7 +357,7 @@ class AsciiPerspective(Perspective[Ascii]):
         if tag == "hn-fmt":
             rows = []
             for f in forms:
-                fields = f[1:]
+                fields = f[2:]
                 name = str(fields[0])
                 kind = str(fields[1]) if len(fields) > 1 else ""
                 value = str(fields[2]) if len(fields) > 2 else ""

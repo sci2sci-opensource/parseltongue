@@ -1621,7 +1621,7 @@ def _serve_options(fn):
         is_flag=True,
         help="Terminate an already-running daemon on this socket and take its place.",
     )(fn)
-    fn = click.option("--verbose", "-v", is_flag=False, help="Shorthand for --log-level INFO.")(fn)
+    fn = click.option("--verbose", "-v", is_flag=True, help="Shorthand for --log-level INFO.")(fn)
     fn = click.option(
         "--log-level",
         default="ERROR",

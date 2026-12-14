@@ -804,16 +804,23 @@ def _render_app(
         local = _localize_multi(_strip_internal(structure), item_names)
         layers_data = _build_layers_data(local)
         _enrich_items_from_structure(items, structure)
-        structure_items = items
-    elif form_type == "sr" and structure is not None:
-        structure_items = _build_sr_structure_data(items, structure)
-        if structure_items:
-            seed_names = {item["id"] for item in structure_items}
-            local = _localize_multi(_strip_internal(structure), seed_names)
-            layers_data = _build_layers_data(local)
-            # Rebuild structure_items from localized graph (includes dependencies)
-            structure_items = _build_named_structure_data(set(local.graph), local)
-            _enrich_items_from_structure(structure_items, structure)
+        structure_items = _build_named_structure_data(set(local.graph), local)
+        for st_item in structure_items:
+            if st_item["id"] not in item_names:
+                st_item["external"] = True
+        _enrich_items_from_structure(structure_items, structure)
+    elif form_type == "sr":
+        if structure is not None:
+            structure_items = _build_sr_structure_data(items, structure)
+            if structure_items:
+                seed_names = {item["id"] for item in structure_items}
+                local = _localize_multi(_strip_internal(structure), seed_names)
+                layers_data = _build_layers_data(local)
+                # Rebuild structure_items from localized graph (includes dependencies)
+                structure_items = _build_named_structure_data(set(local.graph), local)
+                _enrich_items_from_structure(structure_items, structure)
+        else:
+            structure_items = []
     elif form_type == "dx" and items and structure is not None:
         item_names = {item.get("id", "") for item in items} - {""}
         graph = getattr(structure, "graph", {})
@@ -909,17 +916,20 @@ def _render_app(
 
     from parseltongue.core.theme import VIZ_TYPOGRAPHY, css_variables
 
+    def _safe_json(obj: Any) -> str:
+        return json.dumps(obj, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
     tmpl = Template(_read_template("app.html"))
     return tmpl.safe_substitute(
         palette_css=css_variables(include_viz=True),
         base_css=VIZ_TYPOGRAPHY,
         title=_html_escape(title),
-        data_json=json.dumps(items, separators=(",", ":")),
-        structure_json=json.dumps(structure_items, separators=(",", ":")),
-        layers_json=json.dumps(layers_data, separators=(",", ":")),
-        taint_json=json.dumps(taint_result.to_json(), separators=(",", ":")),
-        health_json=json.dumps(health or {}, separators=(",", ":")),
-        coverage_json=json.dumps(coverage or [], separators=(",", ":")),
+        data_json=_safe_json(items),
+        structure_json=_safe_json(structure_items),
+        layers_json=_safe_json(layers_data),
+        taint_json=_safe_json(taint_result.to_json()),
+        health_json=_safe_json(health or {}),
+        coverage_json=_safe_json(coverage or []),
         form_type=form_type,
         item_count=str(len(items)),
         core_js=_read_template("core.js"),

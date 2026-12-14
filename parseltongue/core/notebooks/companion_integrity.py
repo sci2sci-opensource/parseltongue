@@ -109,7 +109,9 @@ class IntegrityResult:
 
     @property
     def is_clean(self) -> bool:
-        """True when every block is VALID."""
+        """True when there is no corruption, misordering, or duplication, and every block is VALID."""
+        if self.corrupted or self.misordered or self.duplicates:
+            return False
         return all(b.status == BlockStatus.VALID for b in self.blocks.values())
 
     @property
@@ -323,8 +325,10 @@ def check_integrity(pgmd_source: str, companion_text: str) -> IntegrityResult:
         for m in BLOCK_RE.finditer(companion_text):
             companion_data[int(m.group(1))] = (m.group(2), m.group(3))
 
+    dup_set = set(result.duplicates)
     chain_broken = False
     for block_num in range(len(pltg)):
+        present = block_num in companion_data
         stored_hash, comp_content = companion_data.get(block_num, ("", ""))
 
         if chain_broken:
@@ -333,9 +337,15 @@ def check_integrity(pgmd_source: str, companion_text: str) -> IntegrityResult:
             )
             continue
 
-        # Recompute hash from actual companion content to detect edits
+        # Recompute hash from actual companion content to detect edits, and verify header hash & absence of duplicates
         actual_hash = chain_hash(comp_content, expected[block_num - 1] if block_num > 0 else "")
-        if block_num < len(expected) and actual_hash == expected[block_num]:
+        if (
+            present
+            and block_num not in dup_set
+            and block_num < len(expected)
+            and stored_hash == expected[block_num]
+            and actual_hash == expected[block_num]
+        ):
             result.valid.add(block_num)
             result.blocks[block_num] = BlockIntegrity(BlockStatus.VALID, stored_hash=stored_hash)
         else:
@@ -366,8 +376,8 @@ def insert_block(companion_text: str, block_num: int, content: str, chain: list[
     h = chain[block_num] if block_num < len(chain) else chain_hash(content)
     segment = format_block(block_num, content, h)
 
-    # Check if block already exists — replace it
-    if re.search(rf";; @@block {block_num} ", companion_text):
+    # Check if block already exists (with well-formed markers) — replace it
+    if any(int(m.group(1)) == block_num for m in BLOCK_RE.finditer(companion_text)):
         return replace_block(companion_text, block_num, content, chain)
 
     # Find insertion point: after the last block with number < block_num

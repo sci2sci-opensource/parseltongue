@@ -472,8 +472,8 @@ class Store:
         if not preserve_corpus:
             self._index_cache_path(path).unlink(missing_ok=True)
             self._search_index_cache_path(path).unlink(missing_ok=True)
-        # History layers + metadata
-        self.history(path).remove_all()
+            # History layers + metadata
+            self.history(path).remove_all()
         # Clean up legacy too
         self._legacy_cache_path(path).unlink(missing_ok=True)
         self._legacy_diagnosis_cache_path(path).unlink(missing_ok=True)
@@ -693,7 +693,7 @@ class SearchStore:
             len(file_hashes),
         )
         t0 = time.perf_counter()
-        disk_texts, _ = self._read_and_hash(paths, old_hashes=file_hashes)
+        disk_texts, _ = self._read_and_hash(paths, old_hashes=None)
         t_rehash = time.perf_counter() - t0
         merged_texts = dict(file_texts)
         merged_texts.update(disk_texts)
