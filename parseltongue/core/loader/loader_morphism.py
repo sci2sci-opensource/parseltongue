@@ -155,6 +155,10 @@ def _resolve_bare(s: str, ctx: PatchContext, line: int) -> str | None:
         target = ctx.entity_aliases[local]
         ctx.log_resolution(s, target, "entity-import", line)
         return target
+    if s in ctx.entity_aliases:
+        target = ctx.entity_aliases[s]
+        ctx.log_resolution(s, target, "entity-import", line)
+        return target
     # Direct: module_name.symbol
     candidate = f"{ctx.module_name}.{s}"
     if candidate in ctx.known_names:
@@ -283,7 +287,7 @@ class LoaderMorphismV2:
             skip = None
             if isinstance(expr, (list, tuple)) and len(expr) >= 2:
                 head = expr[0] if idx.head is not None else None
-                if head in DSL_KEYWORDS or head in SPECIAL_FORMS:
+                if head in DSL_KEYWORDS:
                     is_def = True
                     skip = idx.name
 

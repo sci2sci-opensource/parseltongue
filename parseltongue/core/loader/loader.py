@@ -357,6 +357,10 @@ class Loader:
             lib_dirs = self._lib_dirs()
             abs_path = resolve_module_path(module_name, abs_path, lib_dirs, is_file=self.fs.is_file)
 
+            if abs_path in self._file_stack:
+                chain = " -> ".join(self._file_stack + [abs_path])
+                raise ImportError(f"Circular import detected: {chain}")
+
             # Re-check after lib-path resolution — the initial abs_path may
             # have pointed to a non-existent local path while the resolved
             # one matches an already-loaded lib module.

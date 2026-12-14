@@ -272,7 +272,7 @@ class Screen:
     def focus(self, namespace: str) -> "Screen":
         """Narrow to a namespace prefix — returns a new Screen."""
         filtered = [i for i in self._items if i.name.startswith(namespace)]
-        has_issues = any(i.category == "issue" for i in filtered)
+        has_issues = any(i.category == "issue" or (i.category == "loader" and i.type == "error") for i in filtered)
         return Screen(filtered, consistent=not has_issues)
 
     # ── Statistics ──
@@ -370,7 +370,7 @@ class Screen:
 
     # ── Incremental ──
 
-    # Categories that are fully recomputed by _check_evidence
+    # Categories that are fully recomputed by _check_evidence / _typing_findings
     _EVIDENCE_TYPES = frozenset(
         {
             "unverified_evidence",
@@ -379,6 +379,9 @@ class Screen:
             "potential_fabrication",
             "absence_violated",
             "obligation_violated",
+            "type_error",
+            "unmet_expectation",
+            "vacuous_rule",
         }
     )
 
@@ -387,7 +390,7 @@ class Screen:
 
         Keeps items from self except:
         - items whose name is in diffs_to_patch (re-screened)
-        - evidence/fabrication items (fully recomputed in lc)
+        - evidence/fabrication/typing items (fully recomputed in lc)
 
         Fresh items come from the partial LocatedConsistencyReport.
         Loader items (errors, skips, warnings) are kept from self.
@@ -403,7 +406,7 @@ class Screen:
         ]
         fresh = Screen.from_report(lc)
         merged = kept + fresh._items
-        has_issues = any(i.category == "issue" for i in merged)
+        has_issues = any(i.category == "issue" or (i.category == "loader" and i.type == "error") for i in merged)
         return Screen(merged, consistent=not has_issues)
 
     # ── Serialization ──

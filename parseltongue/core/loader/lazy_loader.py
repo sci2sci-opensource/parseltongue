@@ -348,8 +348,8 @@ class LazyLoadResult:
         return LocatedConsistencyReport(report=report, _node_index=self._build_node_index(), _engine=self.system.engine)
 
     def consistency_incremental(self, diffs_to_patch: set[str]) -> LocatedConsistencyReport:
-        """Run evidence checks (full) + diff checks (only diffs_to_patch)."""
-        from ..engine import ConsistencyReport
+        """Run evidence checks (full) + diff checks (only diffs_to_patch) + typing findings."""
+        from ..engine import ConsistencyReport, _typing_findings
 
         engine = self.system.engine
         issues, warnings = engine._check_evidence()
@@ -359,6 +359,9 @@ class LazyLoadResult:
             raise self._at_diff(e) from e
         issues.extend(diff_issues)
         warnings.extend(diff_warnings)
+        type_issues, type_warnings = _typing_findings(engine.dsl)
+        issues.extend(type_issues)
+        warnings.extend(type_warnings)
         report = ConsistencyReport(consistent=len(issues) == 0, issues=issues, warnings=warnings)
         return LocatedConsistencyReport(report=report, _node_index=self._build_node_index(), _engine=engine)
 
@@ -489,6 +492,30 @@ class LazyLoader(Loader):
                             (f"Duplicate name '{name}'", self._current.current_file, line)
                         )
                 defined_names.add(name)
+                # Also collect enumeration members declared by (deftype Name (one-of ...))
+                from ..lang import DEFTYPE, KW_OF, ONE_OF, get_keyword
+
+                if (
+                    isinstance(expr, (list, tuple))
+                    and len(expr) >= 3
+                    and expr[0] == DEFTYPE
+                    and isinstance(expr[2], (list, tuple))
+                    and expr[2]
+                    and expr[2][0] == ONE_OF
+                    and get_keyword(expr[2], KW_OF, None) is None
+                ):
+                    idx_m = 1
+                    spec = expr[2]
+                    while idx_m < len(spec):
+                        item = spec[idx_m]
+                        if isinstance(item, str) and not isinstance(item, Symbol) and item.startswith(":"):
+                            idx_m += 2
+                            continue
+                        m_name = str(item)
+                        if lad.needs_namespace and "." not in m_name:
+                            m_name = f"{self._current.module_name}.{m_name}"
+                        defined_names.add(m_name)
+                        idx_m += 1
 
             lad_by_order[order] = lad
             raw_exprs.append((expr, order, line))
@@ -499,7 +526,7 @@ class LazyLoader(Loader):
         pre_effects: list[tuple[list | tuple, int, int]] = []
         post_effects: list[tuple[list | tuple, int, int]] = []
         for expr, ord_idx, line in raw_exprs:
-            if not isinstance(expr, (list, tuple)) or len(expr) < 2:
+            if not isinstance(expr, (list, tuple)) or not expr:
                 continue
             maybe_lad = lad_by_order.get(ord_idx)
             if maybe_lad and maybe_lad.is_definition:
@@ -556,6 +583,7 @@ class LazyLoader(Loader):
 
         # Phase 4: Topological execution — engine patches + delegates per directive
         executed: set[str] = set()
+        visiting: set[str] = set()
 
         def _execute_node(node: DirectiveNode) -> bool:
             assert node.name is not None
@@ -563,6 +591,9 @@ class LazyLoader(Loader):
                 return True
             if node.name in self._failed_names:
                 return False
+            if node.name in visiting:
+                return True
+            visiting.add(node.name)
 
             # Check intra-module children (graph-linked dependencies)
             for child in node.children:
@@ -571,6 +602,7 @@ class LazyLoader(Loader):
                     if self._result:
                         self._result.skipped[node] = child
                     log.info("Skipping '%s': dependency '%s' failed", node.name, child.name)
+                    visiting.discard(node.name)
                     return False
 
             # Check cross-module dependencies (not graph-linked)
@@ -581,6 +613,7 @@ class LazyLoader(Loader):
                     if self._result:
                         self._result.skipped[node] = failed_dep
                     log.info("Skipping '%s': cross-module dependency '%s' failed", node.name, dep_name)
+                    visiting.discard(node.name)
                     return False
 
             try:
@@ -602,6 +635,8 @@ class LazyLoader(Loader):
                     self._result.errors[node] = e
                 log.warning("Directive '%s' failed: %s", node.name, e)
                 return False
+            finally:
+                visiting.discard(node.name)
 
         # Execute all named nodes in source order
         for node in named_nodes:
