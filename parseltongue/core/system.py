@@ -17,7 +17,6 @@ from .lang import (
     LANG_DOCS,
     Axiom,
     Interpreter,
-    PGStringParser,
     Rewriter,
     Sentence,
     Term,
@@ -147,16 +146,19 @@ class AbstractSystem(Rewriter, Interpreter):
         return self.engine.evaluate(expr, local_env)
 
     def interpret(self, source: str) -> tuple["AbstractSystem", Sentence]:
-        _engine_load_source(self.engine, source)
-        result = PGStringParser.translate(source)
-        if isinstance(result, (list, tuple)) and result and isinstance(result[0], (list, tuple)):
-            exprs = result
-        else:
-            exprs = [result] if result else []
+        from .grammar import read_tokens, tokenize
+
+        tokens = tokenize(source)
+        exprs: list = []
+        while tokens:
+            exprs.append(read_tokens(tokens))
         if not exprs:
             return (self, SILENCE)
+        for expr in exprs[:-1]:
+            self.engine.dsl.execute_directive(expr)
         last = exprs[-1]
         if isinstance(last, (list, tuple)) and last and last[0] in DSL_KEYWORDS:
+            self.engine.dsl.execute_directive(last)
             return (self, SILENCE)
         return (self, self.engine.evaluate(last))
 
@@ -185,17 +187,29 @@ class AbstractSystem(Rewriter, Interpreter):
         Existing entries (env, axioms, terms, theorems, facts, diffs, documents)
         are shared by reference — cheap and correct for read-only parent state.
         """
+        from .quote_verifier import QuoteVerifier
+        from .quote_verifier.index import DocumentIndex
+
         clone = object.__new__(type(self))
         clone._coverage_providers = dict(self._coverage_providers)
+        clone._unresolved = set(getattr(self, "_unresolved", ()))
+        # Clone verifier index so registering documents on clone never mutates original
+        cloned_verifier = QuoteVerifier()
+        if getattr(self.engine, "_verifier", None) is not None and self.engine.documents:
+            cloned_index = DocumentIndex.from_dict(self.engine._verifier.index.to_dict(), dict(self.engine.documents))
+            cloned_verifier.set_index(cloned_index)
+        extra_verifiers = {k: v for k, v in getattr(self.engine, "_evidence_verifiers", {}).items() if k != "doc_quote"}
         clone.engine = type(self.engine)(
             env={},
             overridable=overridable if overridable is not None else self.engine.overridable,
             strict_derive=self.engine.strict_derive,
-            verifier=self.engine._verifier,
+            verifier=cloned_verifier,
             name=name or f"{self.engine.name}.copy",
+            evidence_verifiers=extra_verifiers or None,
+            dsl_loader_cls=type(self.engine.dsl),
         )
         clone._docs = dict(self._docs)
-        # Shallow-copy all engine data dicts
+        # Shallow-copy all engine data dicts (mutate documents in place so DocQuoteEvidenceVerifier stays attached)
         clone.engine.env = dict(self.engine.env)
         clone.engine.axioms = dict(self.engine.axioms)
         clone.engine.terms = dict(self.engine.terms)
@@ -203,8 +217,12 @@ class AbstractSystem(Rewriter, Interpreter):
         clone.engine.facts = dict(self.engine.facts)
         clone.engine.diffs = dict(self.engine.diffs)
         clone.engine.diff_refs = {k: set(v) for k, v in self.engine.diff_refs.items()}
-        clone.engine.documents = dict(self.engine.documents)
+        clone.engine.documents.update(self.engine.documents)
+        clone.engine._entity_aliases = dict(getattr(self.engine, "_entity_aliases", {}))
         clone.engine.dsl.typing = self.engine.dsl.typing.copy()
+        clone.engine.dsl._rules = {k: list(v) for k, v in getattr(self.engine.dsl, "_rules", {}).items()}
+        clone.engine.dsl._rule_owners = dict(getattr(self.engine.dsl, "_rule_owners", {}))
+        clone.engine.dsl._derived = dict(getattr(self.engine.dsl, "_derived", {}))
         # Rebind effects to the clone, not the original
         clone._effects = dict(self._effects)
         clone.effects_used = dict(self.effects_used) if self.effects_used is not None else None
@@ -372,11 +390,11 @@ class AbstractSystem(Rewriter, Interpreter):
             system.engine.register_document(name, text)
         used = data.get("effects_used")
         system.effects_used = dict(used) if isinstance(used, dict) else None
-        system._unresolved = system._rebuild_env()
         if "typing" in data:
             from .types import TypeState
 
             system.engine.dsl.restore_typing(TypeState.from_dict(data["typing"]))
+        system._unresolved = system._rebuild_env()
         return system
 
     def _rebuild_env(self) -> set[str]:
@@ -421,7 +439,7 @@ class AbstractSystem(Rewriter, Interpreter):
                     self.engine.env[Symbol(name)] = val
                     remaining.discard(name)
                     progress = True
-                except (NameError, TypeError):
+                except (NameError, TypeError, KeyError):
                     pass
             if not remaining or not progress:
                 break

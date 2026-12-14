@@ -40,8 +40,8 @@ function renderTree(tree) {
     const nameSpan = node.external
       ? `<span class="text-overlay0 italic">${esc(short)}</span>`
       : node.outsideFocus
-        ? `<span class="text-subtext cursor-pointer hover:text-mauve" onclick="showDetail(ITEM_BY_ID['${node.id.replace(/'/g, "\\'")}'])">${esc(short)}</span>`
-        : `<span class="text-text font-bold cursor-pointer hover:text-mauve" onclick="showDetail(ITEM_BY_ID['${node.id.replace(/'/g, "\\'")}'])">${esc(short)}</span>`;
+        ? `<span class="text-subtext cursor-pointer hover:text-mauve" onclick="showDetail(ITEM_BY_ID['${esc(node.id.replace(/\\/g, '\\\\').replace(/'/g, "\\'"))}'])">${esc(short)}</span>`
+        : `<span class="text-text font-bold cursor-pointer hover:text-mauve" onclick="showDetail(ITEM_BY_ID['${esc(node.id.replace(/\\/g, '\\\\').replace(/'/g, "\\'"))}'])">${esc(short)}</span>`;
     const valSnip = node.value ? `<span class="text-subtext ml-1 text-[9px]">= ${esc(String(node.value).slice(0, 40))}</span>` : '';
     const layerTag = node.depth >= 0 ? `<span class="text-[9px] text-overlay0 ml-1">L${node.depth}</span>` : '';
     const cycleTag = node.cycle ? ' <span class="text-yellow text-[9px]">&#x21bb; cycle</span>' : '';

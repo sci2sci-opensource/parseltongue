@@ -304,9 +304,16 @@ class LensSearchSystem:
     def evaluate(self, expr, local_env=None):
         """Evaluate a query — string or s-expression."""
         if isinstance(expr, str):
+            stripped = expr.strip()
+            if not stripped:
+                return {}
+            if not stripped.startswith("("):
+                query = stripped[1:-1] if len(stripped) >= 2 and stripped[0] == stripped[-1] == '"' else stripped
+                results = self._idx.search(query)
+                return {(r["document"], r["line"]): r for r in results}
             from parseltongue.core.lang import PGStringParser
 
-            parsed = PGStringParser.translate(expr)
+            parsed = PGStringParser.translate(stripped)
             if isinstance(parsed, str):
                 results = self._idx.search(parsed)
                 return {(r["document"], r["line"]): r for r in results}

@@ -6,6 +6,7 @@ No meaning, no evaluation — just structure.
 """
 
 import logging
+import math
 from typing import Callable, Literal, Protocol, TypeVar, overload
 
 from .atoms import SILENCE, WFF, Symbol
@@ -110,8 +111,11 @@ def tokenize(source: str, *, track_lines: bool = False) -> list[str] | tuple[lis
                 current = []
             continue
         if char == '"':
-            if not current:
-                current_start_line = line_no
+            if current:
+                tokens.append("".join(current))
+                token_lines.append(current_start_line)
+                current = []
+            current_start_line = line_no
             in_string = True
             current.append(char)
         elif char in "()":
@@ -130,6 +134,8 @@ def tokenize(source: str, *, track_lines: bool = False) -> list[str] | tuple[lis
             if not current:
                 current_start_line = line_no
             current.append(char)
+    if in_string:
+        raise SyntaxError(f"Unterminated string literal at line {current_start_line}")
     if current:
         tokens.append("".join(current))
         token_lines.append(current_start_line)
@@ -197,16 +203,19 @@ def atom(token: str):
         return int(token)
     except ValueError:
         pass
-    try:
-        return float(token)
-    except ValueError:
-        pass
+    if token.lower() not in ("inf", "+inf", "-inf", "infinity", "+infinity", "-infinity", "nan", "+nan", "-nan"):
+        try:
+            return float(token)
+        except ValueError:
+            pass
     if token == "true":
         return True
     if token == "false":
         return False
     if token.startswith('"') and token.endswith('"'):
-        return _unescape(token[1:-1])
+        if len(token) >= 2:
+            return _unescape(token[1:-1])
+        raise SyntaxError("Unterminated string literal")
     if token.startswith(":"):
         return token
     return Symbol(token)
@@ -222,12 +231,16 @@ def to_sexp(obj) -> str:
 
     Lists and tuples become parenthesized forms, booleans become ``true`` or
     ``false``, ordinary strings are quoted and escaped, and symbols and
-    numeric values use their textual representation.
+    numeric values use their textual representation. An infinite float is
+    written as the literal that reads back as it (``1e999``, ``-1e999``):
+    ``inf`` reads as a symbol (``atom``). NaN has no literal.
     """
     if isinstance(obj, (list, tuple)):
         return "(" + " ".join(to_sexp(x) for x in obj) + ")"
     elif isinstance(obj, bool):
         return "true" if obj else "false"
+    elif isinstance(obj, float) and math.isinf(obj):
+        return "1e999" if obj > 0 else "-1e999"
     elif isinstance(obj, str) and not isinstance(obj, Symbol):
         escaped = obj.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
         return f'"{escaped}"'
@@ -244,7 +257,10 @@ def _decode_sexp(source: str) -> WFF:
     tokens = tokenize(source)
     if not tokens:
         return SILENCE
-    return read_tokens(tokens)
+    expr = read_tokens(tokens)
+    if tokens:
+        raise SyntaxError(f"Unexpected trailing token: {tokens[0]!r}")
+    return expr
 
 
 _pg = StringGrammar(encode=to_sexp, decode=_decode_sexp)

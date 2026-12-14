@@ -170,7 +170,8 @@ def search_meta(
         direct_located = sdoc.meta.matches_query_located(token_list)
 
         # Expanded match (synonym tokens, weighted)
-        expanded_located = sdoc.meta.matches_query_located(expanded_terms) if expanded_terms != tokens else []
+        synonym_only = [t for t in expanded_terms if t not in token_list]
+        expanded_located = sdoc.meta.matches_query_located(synonym_only) if synonym_only else []
 
         # Collect marks by line: None → doc-level (line 0), int → actual line
         by_line: dict[int, list[dict]] = {}
@@ -190,7 +191,7 @@ def search_meta(
             if mk not in seen_keys:
                 seen_keys.add(mk)
                 best_syn_weight = max(
-                    (expanded_weights.get(t, 0.5) for t in expanded_terms),
+                    (expanded_weights.get(t, 0.5) for t in synonym_only),
                     default=0.5,
                 )
                 target = line_num or 0

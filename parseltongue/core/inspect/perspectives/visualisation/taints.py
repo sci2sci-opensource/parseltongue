@@ -155,17 +155,21 @@ def compute_taints(
     # Build evidence index from structure_items (richer) falling back to items
     ev_by_id: dict[str, list] = {}
     for it in structure_items or []:
+        if "id" not in it:
+            continue
         ev = it.get("evidence", [])
         if ev:
             ev_by_id[it["id"]] = ev
     for it in items:
+        if "id" not in it:
+            continue
         if it["id"] not in ev_by_id:
             ev = it.get("evidence", [])
             if ev:
                 ev_by_id[it["id"]] = ev
 
     # All known IDs from structure (only structured nodes can propagate)
-    struct_ids = set(ev_by_id) if structure_items else {it["id"] for it in items}
+    struct_ids = set(ev_by_id) if structure_items else {it["id"] for it in items if "id" in it}
 
     # Find taint sources
     sources: set[str] = set()
@@ -173,6 +177,8 @@ def compute_taints(
     mistyped = type_errors(health)
 
     for it in items:
+        if "id" not in it:
+            continue
         name = it["id"]
         # std nodes are trusted — never taint sources
         if name.startswith("std."):

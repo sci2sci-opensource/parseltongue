@@ -44,4 +44,4 @@
 (derive counting-module-exists (= true true) :using (count-exists))
 (derive export-counting-module-exists
     (util.export counting-module-exists)
-    :using (util.export counting-module-exists))
+    :using (util.export util.export-base counting-module-exists))

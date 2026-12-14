@@ -108,11 +108,23 @@ def _clause_to_sexp(clause: Clause) -> Sentence:
     """
     if isinstance(clause, Evidence):
         base: list = [Symbol("evidence"), clause.document, list(clause.quotes), clause.verified]
-        if clause.type != EVIDENCE_TYPE_DOC_QUOTE:
+        has_meta = bool(
+            clause.explanation or clause.verify_manual or clause.signature is not None or clause.verification
+        )
+        if clause.type != EVIDENCE_TYPE_DOC_QUOTE or has_meta:
             claim = clause.claims[0] if clause.claims else None
             satisfies = claim.satisfies or "" if isinstance(claim, QueryClaim) else ""
             excludes = list(clause.source.excludes) if isinstance(clause.source, CorpusSource) else []
             base += [clause.type, satisfies, excludes]
+            if has_meta:
+                base.append(
+                    {
+                        "explanation": clause.explanation,
+                        "verify_manual": clause.verify_manual,
+                        "signature": clause.signature,
+                        "verification": list(clause.verification),
+                    }
+                )
         return base
     if isinstance(clause, Theorem):
         return [Symbol("theorem"), clause.name, clause.wff, list(clause.derivation), _origin_to_sexp(clause.origin)]
@@ -139,8 +151,15 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
         return _sexp_to_clause(s) if isinstance(s, list) else s
 
     if head == "evidence":
+        if len(sentence) < 3:
+            return sentence
         verified = bool(sentence[3]) if len(sentence) > 3 else False
         ev_type = str(sentence[4]) if len(sentence) > 4 else EVIDENCE_TYPE_DOC_QUOTE
+        meta = sentence[7] if len(sentence) > 7 and isinstance(sentence[7], dict) else {}
+        explanation = str(meta.get("explanation", ""))
+        verify_manual = bool(meta.get("verify_manual", False))
+        signature = meta.get("signature", None)
+        verification = list(meta.get("verification", []))
         if ev_type == EVIDENCE_TYPE_CORPUS_QUERY:
             satisfies_s = str(sentence[5]) if len(sentence) > 5 and sentence[5] != "" else None
             excludes = tuple(str(e) for e in sentence[6]) if len(sentence) > 6 else ()  # type: ignore[union-attr]
@@ -154,7 +173,11 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
                     )
                     for q in sentence[2]  # type: ignore[union-attr]
                 ),
+                explanation=explanation,
+                verification=verification,
                 verified=verified,
+                verify_manual=verify_manual,
+                signature=signature,
                 type=ev_type,
             )
         # Third-party types round-trip generically — claims as display
@@ -162,10 +185,16 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
         return Evidence(
             document=str(sentence[1]),
             quotes=list(str(q) for q in sentence[2]),  # type: ignore[union-attr]
+            explanation=explanation,
+            verification=verification,
             verified=verified,
+            verify_manual=verify_manual,
+            signature=signature,
             type=ev_type,
         )
     if head == "theorem":
+        if len(sentence) < 5:
+            return sentence
         return Theorem(
             name=str(sentence[1]),
             wff=sentence[2],  # type: ignore[arg-type]
@@ -173,12 +202,16 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
             origin=_inv(sentence[4]),  # type: ignore[arg-type]
         )
     if head == "defterm":
+        if len(sentence) < 4:
+            return sentence
         return Term(
             name=str(sentence[1]),
             definition=sentence[2],  # type: ignore[arg-type]
             origin=_inv(sentence[3]),  # type: ignore[arg-type]
         )
     if head == "fact":
+        if len(sentence) < 4:
+            return sentence
         from .engine import Fact
 
         return Fact(
@@ -187,6 +220,8 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
             origin=_inv(sentence[3]),  # type: ignore[arg-type]
         )
     if head == "axiom":
+        if len(sentence) < 4:
+            return sentence
         return Axiom(
             name=str(sentence[1]),
             wff=sentence[2],  # type: ignore[arg-type]
@@ -1028,17 +1063,31 @@ def _parse_corpus_evidence(expr, document: str, absent_raw, forall_raw) -> Evide
 
 def get_keyword(expr: Sentence, keyword: str, default=None):
     """Extract a keyword argument from an expression."""
-    if not isinstance(expr, (list, tuple)):
+    if not isinstance(expr, (list, tuple)) or len(expr) < 2:
         return default
-    for i, item in enumerate(expr):
-        if item == keyword and i + 1 < len(expr):
+    i = len(expr) - 2
+    while i >= 0:
+        item = expr[i]
+        if not (isinstance(item, str) and not isinstance(item, Symbol) and item.startswith(":")):
+            break
+        if item == keyword:
             return expr[i + 1]
+        i -= 2
     return default
 
 
 # ============================================================
 # Matcher — rewriting machinery
 # ============================================================
+
+
+def _match_equal(a, b) -> bool:
+    """Type-aware equality for pattern matching: keeps Bool disjoint from Num and equates list/tuple."""
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_match_equal(x, y) for x, y in zip(a, b))
+    return bool(a == b)
 
 
 def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> dict | None:
@@ -1051,7 +1100,7 @@ def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> di
         bindings = {}
     if isinstance(pattern, Symbol) and str(pattern).startswith("?"):
         if pattern in bindings:
-            return bindings if bindings[pattern] == expr else None
+            return bindings if _match_equal(bindings[pattern], expr) else None
         return {**bindings, pattern: expr}
     if isinstance(pattern, (list, tuple)) and isinstance(expr, (list, tuple)):
         if pattern and isinstance(pattern[-1], Symbol) and str(pattern[-1]).startswith("?..."):
@@ -1065,7 +1114,7 @@ def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> di
                     return None
             rest = expr[len(fixed) :]
             if splat in bindings:
-                return bindings if bindings[splat] == rest else None
+                return bindings if _match_equal(bindings[splat], rest) else None
             return {**bindings, splat: rest}
         if len(pattern) != len(expr):
             return None
@@ -1074,7 +1123,7 @@ def match(pattern: Sentence, expr: Sentence, bindings: dict | None = None) -> di
             if bindings is None:
                 return None
         return bindings
-    if pattern == expr:
+    if _match_equal(pattern, expr):
         return bindings
     return None
 

@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 _FENCE_RE = re.compile(
-    r"^```(\w*)\s*$\n(.*?)^```\s*$",
+    r"^```([^\s`]*)\s*$\n(.*?)^```\s*$",
     re.MULTILINE | re.DOTALL,
 )
 
@@ -66,13 +66,15 @@ def strip_frontmatter(text: str) -> tuple[dict[str, str], str]:
 
     If no frontmatter is present, returns ({}, text) unchanged.
     """
-    if not text.startswith("---"):
+    m = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.DOTALL)
+    if not m:
         return {}, text
-    end = text.find("\n---", 3)
-    if end < 0:
+    fm_text = m.group(1)
+    # Require valid YAML-like key: value lines (not a Markdown horizontal rule block)
+    lines = [ln for ln in fm_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines or any(":" not in ln or ln.lstrip().startswith("#") for ln in lines):
         return {}, text
-    fm_text = text[3:end].strip()
-    body = text[end + 4 :].lstrip("\n")
+    body = text[m.end() :].lstrip("\n")
     meta: dict[str, str] = {}
     for line in fm_text.splitlines():
         if ":" in line:

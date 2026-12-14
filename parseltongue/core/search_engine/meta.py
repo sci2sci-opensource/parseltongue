@@ -79,15 +79,23 @@ class MetaIndex:
         Returns deduplicated marks from all matching levels.
         """
         marks: list[MetaMark] = []
+        seen_ids: set[int] = set()
+
+        def _add(items: list[MetaMark]) -> None:
+            for m in items:
+                mid = id(m)
+                if mid not in seen_ids:
+                    seen_ids.add(mid)
+                    marks.append(m)
 
         if word is not None:
-            marks.extend(self.word_meta.get(word, []))
-            marks.extend(self._stem_meta.get(stem(word), []))
+            _add(self.word_meta.get(word, []))
+            _add(self._stem_meta.get(stem(word), []))
 
         if line_num is not None:
-            marks.extend(self.line_meta.get(line_num, []))
+            _add(self.line_meta.get(line_num, []))
 
-        marks.extend(self.doc_meta)
+        _add(self.doc_meta)
         return marks
 
     def boost(self, word: str | None = None, line_num: int | None = None) -> float:

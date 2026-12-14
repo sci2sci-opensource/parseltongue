@@ -319,7 +319,10 @@ class HologramSystem:
         __slots__ = ()
 
         def key(self, form):
-            return form[1]
+            for slot in form[1:]:
+                if isinstance(slot, (list, tuple)) and len(slot) > 1:
+                    return slot[1]
+            return ""
 
     class _HnPostingMorphism:
         """PostingMorphism: posting <-> hn forms.
@@ -443,12 +446,25 @@ class HologramSystem:
         """Evaluate a query — string or s-expression."""
         log.info("evaluate: expr=%s type=%s", repr(expr)[:100], type(expr).__name__)
         if isinstance(expr, str):
+            stripped = expr.strip()
+            if not stripped:
+                return []
+            if not stripped.startswith("("):
+                query = stripped[1:-1] if len(stripped) >= 2 and stripped[0] == stripped[-1] == '"' else stripped
+                merged: dict = {}
+                for ls in self._lens_systems:
+                    results = ls.index.search(query)
+                    for r in results:
+                        key = (r["document"], r["line"])
+                        if key not in merged:
+                            merged[key] = r
+                return self._posting_to_hn(merged)
             from parseltongue.core.lang import PGStringParser
 
-            parsed = PGStringParser.translate(expr)
+            parsed = PGStringParser.translate(stripped)
             if isinstance(parsed, str):
                 # Plain text search across all lenses
-                merged: dict = {}
+                merged = {}
                 for ls in self._lens_systems:
                     results = ls.index.search(parsed)
                     for r in results:

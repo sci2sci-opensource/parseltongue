@@ -62,26 +62,31 @@ def trace_engine(engine, names: list[str] | None = None, capture: str | int = "n
     if Tracer.supported(engine):
         tracer = Tracer(engine)
         tracer.express()
-        for tname in theorem_names:
-            if tname in engine.theorems:
-                try:
-                    engine.evaluate(Symbol(tname))
-                except Exception:
-                    pass
-        tracer.suppress()
+        try:
+            for tname in theorem_names:
+                if tname in engine.theorems:
+                    try:
+                        engine.evaluate(Symbol(tname))
+                    except Exception:
+                        pass
+        finally:
+            tracer.suppress()
         return tracer
     else:
         stain_obj = Stain(engine, capture=capture)
         stain_obj.apply()
-        for tname in theorem_names:
-            if tname in engine.theorems and engine.theorems[tname].wff is not None:
-                stain_obj.push_context(tname)
-                try:
-                    engine.evaluate(engine.theorems[tname].wff)
-                except Exception:
-                    pass
-                stain_obj.pop_context()
-        stain_obj.remove()
+        try:
+            for tname in theorem_names:
+                if tname in engine.theorems and engine.theorems[tname].wff is not None:
+                    stain_obj.push_context(tname)
+                    try:
+                        engine.evaluate(engine.theorems[tname].wff)
+                    except Exception:
+                        pass
+                    finally:
+                        stain_obj.pop_context()
+        finally:
+            stain_obj.remove()
         return stain_obj
 
 

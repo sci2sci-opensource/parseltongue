@@ -348,8 +348,8 @@ class LazyLoadResult:
         return LocatedConsistencyReport(report=report, _node_index=self._build_node_index(), _engine=self.system.engine)
 
     def consistency_incremental(self, diffs_to_patch: set[str]) -> LocatedConsistencyReport:
-        """Run evidence checks (full) + diff checks (only diffs_to_patch)."""
-        from ..engine import ConsistencyReport
+        """Run evidence checks (full) + diff checks (only diffs_to_patch) + typing findings."""
+        from ..engine import ConsistencyReport, _typing_findings
 
         engine = self.system.engine
         issues, warnings = engine._check_evidence()
@@ -359,6 +359,9 @@ class LazyLoadResult:
             raise self._at_diff(e) from e
         issues.extend(diff_issues)
         warnings.extend(diff_warnings)
+        type_issues, type_warnings = _typing_findings(engine.dsl)
+        issues.extend(type_issues)
+        warnings.extend(type_warnings)
         report = ConsistencyReport(consistent=len(issues) == 0, issues=issues, warnings=warnings)
         return LocatedConsistencyReport(report=report, _node_index=self._build_node_index(), _engine=engine)
 
@@ -489,6 +492,30 @@ class LazyLoader(Loader):
                             (f"Duplicate name '{name}'", self._current.current_file, line)
                         )
                 defined_names.add(name)
+                # Also collect enumeration members declared by (deftype Name (one-of ...))
+                from ..lang import DEFTYPE, KW_OF, ONE_OF, get_keyword
+
+                if (
+                    isinstance(expr, (list, tuple))
+                    and len(expr) >= 3
+                    and expr[0] == DEFTYPE
+                    and isinstance(expr[2], (list, tuple))
+                    and expr[2]
+                    and expr[2][0] == ONE_OF
+                    and get_keyword(expr[2], KW_OF, None) is None
+                ):
+                    idx_m = 1
+                    spec = expr[2]
+                    while idx_m < len(spec):
+                        item = spec[idx_m]
+                        if isinstance(item, str) and not isinstance(item, Symbol) and item.startswith(":"):
+                            idx_m += 2
+                            continue
+                        m_name = str(item)
+                        if lad.needs_namespace and "." not in m_name:
+                            m_name = f"{self._current.module_name}.{m_name}"
+                        defined_names.add(m_name)
+                        idx_m += 1
 
             lad_by_order[order] = lad
             raw_exprs.append((expr, order, line))
@@ -499,7 +526,7 @@ class LazyLoader(Loader):
         pre_effects: list[tuple[list | tuple, int, int]] = []
         post_effects: list[tuple[list | tuple, int, int]] = []
         for expr, ord_idx, line in raw_exprs:
-            if not isinstance(expr, (list, tuple)) or len(expr) < 2:
+            if not isinstance(expr, (list, tuple)) or not expr:
                 continue
             maybe_lad = lad_by_order.get(ord_idx)
             if maybe_lad and maybe_lad.is_definition:
@@ -556,13 +583,21 @@ class LazyLoader(Loader):
 
         # Phase 4: Topological execution — engine patches + delegates per directive
         executed: set[str] = set()
+        executed_ids: set[int] = set()
+        visiting: set[str] = set()
 
         def _execute_node(node: DirectiveNode) -> bool:
             assert node.name is not None
-            if node.name in executed:
+            if system.engine.overridable:
+                if id(node) in executed_ids:
+                    return True
+            elif node.name in executed:
                 return True
             if node.name in self._failed_names:
                 return False
+            if node.name in visiting:
+                return True
+            visiting.add(node.name)
 
             # Check intra-module children (graph-linked dependencies)
             for child in node.children:
@@ -571,6 +606,7 @@ class LazyLoader(Loader):
                     if self._result:
                         self._result.skipped[node] = child
                     log.info("Skipping '%s': dependency '%s' failed", node.name, child.name)
+                    visiting.discard(node.name)
                     return False
 
             # Check cross-module dependencies (not graph-linked)
@@ -581,6 +617,7 @@ class LazyLoader(Loader):
                     if self._result:
                         self._result.skipped[node] = failed_dep
                     log.info("Skipping '%s': cross-module dependency '%s' failed", node.name, dep_name)
+                    visiting.discard(node.name)
                     return False
 
             try:
@@ -590,6 +627,7 @@ class LazyLoader(Loader):
                 else:
                     _execute_directive(system.engine, node.expr)
                 executed.add(node.name)
+                executed_ids.add(id(node))
                 if self._result:
                     self._result.loaded.add(node)
                 return True
@@ -602,6 +640,8 @@ class LazyLoader(Loader):
                     self._result.errors[node] = e
                 log.warning("Directive '%s' failed: %s", node.name, e)
                 return False
+            finally:
+                visiting.discard(node.name)
 
         # Execute all named nodes in source order
         for node in named_nodes:
@@ -675,7 +715,12 @@ class LazyLoader(Loader):
         3. Re-parse changed .pltg files through LoaderEngine (full pipeline)
         4. Re-register changed document files
 
-        Returns the set of changed definition names.
+        The result's directive nodes follow: a changed file's nodes are the
+        ones its patched directives parse to now, so its roots (and a probe
+        from them) see the names the change added and not the ones it removed.
+
+        Returns the set of changed definition names: those the changed files
+        defined before, and those they define now.
         """
         from pathlib import Path
 
@@ -684,13 +729,28 @@ class LazyLoader(Loader):
         assert self._result is not None, "hot_patch requires a prior load"
         engine = self._result.system.engine
 
-        # Find names defined in changed files
+        # Re-register any changed non-.pltg document files first (even when no .pltg changed)
+        changed_pltg_files: list[str] = []
+        for f in changed_files:
+            if not f.endswith(".pltg"):
+                try:
+                    content = self.fs.read_text(f)
+                    for doc_name in list(engine.documents):
+                        if f.endswith(doc_name) or Path(f).stem == doc_name or Path(f).name == doc_name:
+                            engine.register_document(doc_name, content)
+                            break
+                except OSError:
+                    pass
+            else:
+                changed_pltg_files.append(f)
+
+        # Find names defined in changed .pltg files
         changed_names: set[str] = set()
         for name, info in node_index.items():
             if info.get("source_file", "") in changed_files:
                 changed_names.add(name)
 
-        if not changed_names:
+        if not changed_names and not changed_pltg_files:
             return set()
 
         # Retract old definitions
@@ -700,27 +760,21 @@ class LazyLoader(Loader):
             except KeyError:
                 pass
 
-        # Build a LoaderEngine wrapping the live engine
+        # Build a LoaderEngine wrapping the live engine, preserving alias tables
         loader_engine = LoaderEngine(inner=engine)
+        if getattr(self, "_engine", None) is not None:
+            loader_engine.module_aliases.update(self._engine.module_aliases)
+            loader_engine.entity_aliases.update(self._engine.entity_aliases)
+            loader_engine.names_to_modules.update(self._engine.names_to_modules)
 
         # Restore module aliases from node_index (infer from dotted names)
         for name in node_index:
             if "." in name:
                 module = name.rsplit(".", 1)[0]
-                loader_engine.names_to_modules[name] = module
+                loader_engine.names_to_modules.setdefault(name, module)
 
-        for f in changed_files:
-            if not f.endswith(".pltg"):
-                # Document file — re-register
-                try:
-                    content = self.fs.read_text(f)
-                    for doc_name in list(engine.documents):
-                        if f.endswith(doc_name) or Path(f).stem == doc_name:
-                            engine.register_document(doc_name, content)
-                            break
-                except OSError:
-                    pass
-                continue
+        new_nodes: list[DirectiveNode] = []
+        for f in changed_pltg_files:
 
             try:
                 content = self.fs.read_text(f)
@@ -756,8 +810,23 @@ class LazyLoader(Loader):
                         loader_engine.delegate_one(lad)
                     except Exception as e:
                         log.warning("Hot-patch directive failed for %s: %s", lad.directive.node.name, e)
+                        continue
+                    # As a load builds them: parsed after patching, so namespaced
+                    node = parse_directive(lad.directive.sentence.expr, len(new_nodes))
+                    node.source_file = f
+                    node.source_line = lad.directive.sentence.line
+                    new_nodes.append(node)
             except Exception as e:
                 log.warning("Hot-patch failed for %s: %s", f, e)
+
+        changed_names |= {n.name for n in new_nodes if n.name}
+        patched_files = set(changed_pltg_files)
+        kept = [
+            n for n in self._result._all_nodes if n.source_file not in patched_files and n.name not in changed_names
+        ]
+        self._result._all_nodes[:] = kept + new_nodes
+        for cache in ("_roots_cache", "_node_index_cache"):
+            self._result.__dict__.pop(cache, None)
 
         return changed_names
 

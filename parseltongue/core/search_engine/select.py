@@ -31,7 +31,7 @@ def is_ignored(rel_path: str, patterns: "list[str] | tuple") -> bool:
         if not p:
             continue
         # Full path match
-        if fnmatch.fnmatch(rel_path, p) or fnmatch.fnmatch(rel_path, p + "/*"):
+        if (not dir_only and fnmatch.fnmatch(rel_path, p)) or fnmatch.fnmatch(rel_path, p + "/*"):
             return True
         if anchored:
             # Root-relative only — no suffix or component matching.
@@ -39,19 +39,18 @@ def is_ignored(rel_path: str, patterns: "list[str] | tuple") -> bool:
         # Any suffix of the path (gitignore matches at any level)
         for i in range(len(parts)):
             sub = str(Path(*parts[i:]))
-            if fnmatch.fnmatch(sub, p):
+            if not dir_only and fnmatch.fnmatch(sub, p):
                 return True
-            if dir_only and fnmatch.fnmatch(sub, p + "/*"):
+            if fnmatch.fnmatch(sub, p + "/*"):
                 return True
-        # For directory patterns, check if any parent dir matches
-        if dir_only:
-            for i in range(len(parts) - 1):
-                parent = str(Path(*parts[: i + 1]))
-                if fnmatch.fnmatch(parent, p):
-                    return True
-                # Single-segment pattern matches any dir component
-                if "/" not in p and fnmatch.fnmatch(parts[i], p):
-                    return True
+        # Check if any parent dir matches (single-segment or multi-segment)
+        for i in range(len(parts) - 1):
+            parent = str(Path(*parts[: i + 1]))
+            if fnmatch.fnmatch(parent, p):
+                return True
+            # Single-segment pattern matches any dir component
+            if "/" not in p and fnmatch.fnmatch(parts[i], p):
+                return True
     return False
 
 

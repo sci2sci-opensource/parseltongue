@@ -254,14 +254,15 @@ class Search:
         quote ranges for provenance tracing). Does NOT replace the index —
         directory-indexed files are preserved.
         """
-        if doc_index is not None:
-            # Merge verifier docs into existing index (adds quote ranges)
-            for name, doc in doc_index.documents.items():
-                if name not in self._index.documents:
-                    self._index.add(name, doc.original_text)
-            # Import quote ranges + verifier docs for provenance enrichment
-            self._system._search_index.set_quote_ranges(doc_index._quote_ranges, doc_index.documents)
-        self._system.refresh()
+        with self._reindex_lock:
+            if doc_index is not None:
+                # Merge verifier docs into existing index (adds quote ranges)
+                for name, doc in doc_index.documents.items():
+                    if name not in self._index.documents:
+                        self._index.add(name, doc.original_text)
+                # Import quote ranges + verifier docs for provenance enrichment
+                self._system._search_index.set_quote_ranges(doc_index._quote_ranges, doc_index.documents)
+            self._system.refresh()
 
     def _sync(self, updated_index, deleted: set[str] | None = None):
         """Sync all references after _update_index may have replaced DocumentIndex."""

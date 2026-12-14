@@ -342,7 +342,8 @@ class TestConfigLifecycle(unittest.TestCase):
         # Now append — should add missing patterns without removing venv/
         result = init(self.tmpdir, pgignore_mode="append")
         self.assertEqual(result["pgignore_action"], "appended")
-        content = open(os.path.join(self.tmpdir, ".pgignore")).read()
+        with open(os.path.join(self.tmpdir, ".pgignore")) as f:
+            content = f.read()
         self.assertIn("venv/", content)  # original preserved
         self.assertIn("__pycache__/", content)  # appended
 
@@ -579,13 +580,15 @@ class TestSyntheticRandomProjects(unittest.TestCase):
 
             # ── .gitignore absorbed if present ──
             if gi_lines:
-                pgignore_text = open(os.path.join(d, ".pgignore")).read()
+                with open(os.path.join(d, ".pgignore")) as f:
+                    pgignore_text = f.read()
                 self.assertIn("# From .gitignore", pgignore_text, f"proj_{i}: gitignore not absorbed")
                 for gp in gi_lines:
                     self.assertIn(gp, pgignore_text, f"proj_{i}: gitignore pattern {gp} missing")
 
             # ── Language ignores present (deduped against gitignore) ──
-            pgignore_text = open(os.path.join(d, ".pgignore")).read()
+            with open(os.path.join(d, ".pgignore")) as f:
+                pgignore_text = f.read()
             pgignore_patterns = [
                 li.strip() for li in pgignore_text.splitlines() if li.strip() and not li.strip().startswith("#")
             ]

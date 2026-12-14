@@ -1088,6 +1088,13 @@ def _get_perspective(bench, name="md"):
 
         store = getattr(bench, "_store", None)
         merkle_root = getattr(bench, "_merkle_root", "")
+        if not merkle_root and bench is not None and hasattr(bench, "_technician"):
+            roots = getattr(bench._technician, "_merkle_roots", {})
+            active = getattr(bench, "_current_path", None)
+            if active and active in roots:
+                merkle_root = roots[active]
+            elif len(roots) == 1:
+                merkle_root = next(iter(roots.values()))
         return VizPerspective(loc_fn=loc_fn, store=store, merkle_root=merkle_root)
     return None
 
@@ -1621,7 +1628,7 @@ def _serve_options(fn):
         is_flag=True,
         help="Terminate an already-running daemon on this socket and take its place.",
     )(fn)
-    fn = click.option("--verbose", "-v", is_flag=False, help="Shorthand for --log-level INFO.")(fn)
+    fn = click.option("--verbose", "-v", is_flag=True, help="Shorthand for --log-level INFO.")(fn)
     fn = click.option(
         "--log-level",
         default="ERROR",

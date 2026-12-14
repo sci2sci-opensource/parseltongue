@@ -173,7 +173,7 @@ def bm25_score(
             for name in name_stem_to_docs.get(t, ()):
                 if name not in candidates:
                     candidates[name] = []
-                    candidates[name].append((t, syn_weight))
+                candidates[name].append((t, syn_weight))
 
         # Score only candidate docs
         for name, hits in candidates.items():

@@ -26,9 +26,10 @@ _CORE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 def _generate_vanilla():
     """Regenerate demo data with default settings (scale=1, consistent)."""
     import subprocess
+    import sys
 
     subprocess.run(
-        ["python", "generate.py", "--clean", "--consistent-only", "--scale", "1"],
+        [sys.executable, "generate.py", "--clean", "--consistent-only", "--scale", "1"],
         cwd=_DEMO_DIR,
         check=True,
         capture_output=True,

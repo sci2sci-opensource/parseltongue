@@ -100,9 +100,9 @@ def execute_pgmd(
     # Ensure tracker has a loaded system/loader for Step 3
     tracker._reload_quietly()
 
-    # Step 2: Load through bench for full probe
+    # Step 2: Load through bench for full probe (invalidate only this companion path — never purge corpus)
     bench = Bench()
-    bench.purge()
+    bench.invalidate(str(comp_path))
     if user or assistant:
         bench.book(user or "", assistant or "")
     try:

@@ -355,23 +355,28 @@ def _compute_depths(graph: dict[str, _GraphEntry]) -> dict[str, int]:
         if start in memo:
             continue
         stack = [(start, False)]
+        visiting: set[str] = set()
         while stack:
             n, children_done = stack[-1]
             if n in memo:
                 stack.pop()
+                visiting.discard(n)
                 continue
             inputs = [i for i in graph[n]["inputs"] if i in graph]
             if not inputs:
                 memo[n] = 0
                 stack.pop()
+                visiting.discard(n)
                 continue
             if children_done:
                 memo[n] = 1 + max(memo.get(i, 0) for i in inputs)
                 stack.pop()
+                visiting.discard(n)
             else:
                 stack[-1] = (n, True)
+                visiting.add(n)
                 for i in reversed(inputs):
-                    if i not in memo:
+                    if i not in memo and i not in visiting:
                         stack.append((i, False))
 
     # Layout: bump consumers whose fact set subsumes a sibling's
@@ -398,9 +403,9 @@ def _compute_depths(graph: dict[str, _GraphEntry]) -> dict[str, int]:
                 if changed:
                     break
 
-    # Ensure all depths respect input ordering
-    settled = False
-    while not settled:
+    # Ensure all depths respect input ordering (bounded to avoid infinite loops on cyclic graphs)
+    max_iters = len(memo) + 1
+    for _ in range(max_iters):
         settled = True
         for n in memo:
             inputs_in_g = [i for i in graph[n]["inputs"] if i in graph]
@@ -409,6 +414,8 @@ def _compute_depths(graph: dict[str, _GraphEntry]) -> dict[str, int]:
                 if memo[n] < min_depth:
                     memo[n] = min_depth
                     settled = False
+        if settled:
+            break
 
     return memo
 

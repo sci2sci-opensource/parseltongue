@@ -357,6 +357,10 @@ class Loader:
             lib_dirs = self._lib_dirs()
             abs_path = resolve_module_path(module_name, abs_path, lib_dirs, is_file=self.fs.is_file)
 
+            if abs_path in self._file_stack:
+                chain = " -> ".join(self._file_stack + [abs_path])
+                raise ImportError(f"Circular import detected: {chain}")
+
             # Re-check after lib-path resolution — the initial abs_path may
             # have pointed to a non-existent local path while the resolved
             # one matches an already-loaded lib module.
@@ -379,7 +383,7 @@ class Loader:
 
             # Mark as lib if resolved from a lib path
             lib_dirs = self._lib_dirs()
-            if any(abs_path.startswith(ld) for ld in lib_dirs):
+            if any(abs_path == ld or abs_path.startswith(ld.rstrip(os.sep) + os.sep) for ld in lib_dirs):
                 self._engine.register_lib_module(module_name)
 
             # Register module + auto-alias dotted names (may qualify name for lib sub-modules)
@@ -444,11 +448,14 @@ class Loader:
             allow_large = get_keyword(kv, ":allow-large", ())
 
             glob_pattern = str(pattern)
-            root, sep, tail = glob_pattern.partition("**")
-            root_dir = os.path.normpath(os.path.join(base, root)) if root else base
-            rel_pattern = ("**" + tail) if sep else os.path.basename(glob_pattern)
-            if not sep and os.path.dirname(glob_pattern):
-                root_dir = os.path.normpath(os.path.join(base, os.path.dirname(glob_pattern)))
+            parts = glob_pattern.replace("\\", "/").split("/")
+            static_parts: list[str] = []
+            idx = 0
+            while idx < len(parts) - 1 and not any(ch in parts[idx] for ch in "*?["):
+                static_parts.append(parts[idx])
+                idx += 1
+            root_dir = os.path.normpath(os.path.join(base, *static_parts)) if static_parts else base
+            rel_pattern = "/".join(parts[idx:])
 
             ignore_path = os.path.normpath(os.path.join(base, str(ignore_file))) if ignore_file else None
             selected, skipped = select_entries(

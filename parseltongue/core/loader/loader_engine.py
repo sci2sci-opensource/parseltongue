@@ -424,6 +424,7 @@ class LoaderEngine(Executor[LoaderTranslationResult]):
             module_name=module_name,
             known_names=EngineKnown(self._inner),
             aliases=self.module_aliases,
+            entity_aliases=self.entity_aliases,
             names_to_modules=self.names_to_modules,
             report=self._report,
             engine_name=self.name,

@@ -81,9 +81,12 @@ def pgz_write(path: Path, data: bytes):
 
 
 def _atomic_write_bytes(path: Path, data: bytes):
-    """Write via a sibling .tmp then rename — a kill mid-write never leaves
-    a torn file at the real path."""
-    tmp = path.with_name(path.name + ".tmp")
+    """Write via a unique sibling .tmp then rename — a kill mid-write never leaves
+    a torn file at the real path, and concurrent threads/processes never collide."""
+    import os
+    import threading
+
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(data)
     tmp.replace(path)
 
@@ -113,19 +116,39 @@ def pgz_payload_kind(path: Path) -> str:
 
 
 def pgz_stream_to_file(path: Path, out: Path) -> int:
-    """Decompress a PGZ payload to *out* in chunks; returns the payload size.
+    """Decompress and verify a PGZ payload to *out* in chunks; returns the payload size.
     Memory stays at one chunk — for payloads too large to hold as one bytes."""
     d = zlib.decompressobj()
+    hasher = hashlib.sha256()
     size = 0
-    with open(path, "rb") as f, open(out, "wb") as o:
-        f.seek(_PGZ_HEADER.size)
-        while chunk := f.read(1 << 20):
-            piece = d.decompress(chunk)
-            size += len(piece)
-            o.write(piece)
-        piece = d.flush()
-        size += len(piece)
-        o.write(piece)
+    try:
+        with open(path, "rb") as f:
+            header_bytes = f.read(_PGZ_HEADER.size)
+            if len(header_bytes) < _PGZ_HEADER.size:
+                raise ValueError(f"Truncated PGZ header in {path.name}")
+            magic, expected_digest, expected_size = _PGZ_HEADER.unpack(header_bytes)
+            if magic != _PGZ_MAGIC:
+                raise ValueError(f"Invalid PGZ magic in {path.name}: {magic!r}")
+            with open(out, "wb") as o:
+                while chunk := f.read(1 << 20):
+                    piece = d.decompress(chunk)
+                    hasher.update(piece)
+                    size += len(piece)
+                    o.write(piece)
+                piece = d.flush()
+                hasher.update(piece)
+                size += len(piece)
+                o.write(piece)
+        if size != expected_size:
+            raise ValueError(f"PGZ size mismatch in {path.name}: got {size}, expected {expected_size}")
+        if hasher.digest() != expected_digest:
+            raise ValueError(f"PGZ SHA-256 digest mismatch in {path.name}")
+    except Exception:
+        try:
+            out.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return size
 
 

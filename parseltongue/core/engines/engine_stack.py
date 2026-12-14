@@ -14,7 +14,7 @@ fix for grammar returning tuples. Should instantiate lang-level rewriters
 import logging
 from collections import deque
 from dataclasses import replace
-from typing import Callable, TypeVar
+from typing import Any, Callable, TypeVar
 
 from ..atoms import SILENCE, WFF, Evidence, Silence, Symbol
 from ..dsl_loader import DslLoader
@@ -202,12 +202,20 @@ class Engine(EngineProtocol):
 
     def register_entity_alias(self, alias: str, canonical: str) -> None:
         self._entity_aliases[alias] = canonical
+        self._rules_version = getattr(self, "_rules_version", 0) + 1
+
+    def _resolve_entity_alias(self, name: str) -> str:
+        seen: set[str] = set()
+        while name in self._entity_aliases and name not in seen:
+            seen.add(name)
+            name = self._entity_aliases[name]
+        return name
 
     def _canonicalize_entity_aliases(self, expr):
         if not self._entity_aliases:
             return expr
         if isinstance(expr, Symbol):
-            return Symbol(self._entity_aliases.get(str(expr), str(expr)))
+            return Symbol(self._resolve_entity_alias(str(expr)))
         if isinstance(expr, (list, tuple)):
             return [self._canonicalize_entity_aliases(item) for item in expr]
         return expr
@@ -314,9 +322,9 @@ class Engine(EngineProtocol):
                         if isinstance(h, Symbol) and str(h).startswith("?"):
                             var_arities.add(len(lhs))
                         else:
-                            heads.add(h)
+                            heads.add(self._canonicalize_entity_aliases(h) if isinstance(h, Symbol) else h)
             return heads, var_arities
-        cache_key = (len(self.axioms), len(self.theorems))
+        cache_key = (getattr(self, "_rules_version", 0), len(self.axioms), len(self.theorems))
         if getattr(self, "_axiom_heads_cache_key", None) != cache_key:
             heads = set()
             var_arities = set()
@@ -329,7 +337,7 @@ class Engine(EngineProtocol):
                         if isinstance(h, Symbol) and str(h).startswith("?"):
                             var_arities.add(len(lhs))
                         else:
-                            heads.add(h)
+                            heads.add(self._canonicalize_entity_aliases(h) if isinstance(h, Symbol) else h)
             self._axiom_heads_cache = (heads, var_arities)
             self._axiom_heads_cache_key = cache_key
         return self._axiom_heads_cache
@@ -428,23 +436,26 @@ class Engine(EngineProtocol):
     StackSentence = Sentence | None
 
     def _eval(self, expr: Sentence, env, axiom_scope=None, restricted=False) -> Sentence:
-        """Iterative evaluator with delta-compressed stack.
+        stack: list = []
+        try:
+            return self._eval_loop(expr, env, axiom_scope, restricted, stack)
+        except BaseException:
+            for frame in reversed(stack):
+                if frame[0] == _K_TRAIL_UNDO:
+                    for key, old in reversed(frame[1]):
+                        if old is _MISSING:
+                            env.pop(key, None)
+                        else:
+                            env[key] = old
+            raise
 
-        Key optimisations over v1:
-        1. Trail-based env — mutate in place, store only deltas, undo on scope exit.
-           Replaces O(n) env.copy() with O(k) trail entries (k = bindings set).
-        2. Inline Symbol head resolution — 95 %+ of heads are Symbols that resolve
-           from env in O(1).  Only compound heads push _K_HEAD.
-        3. Tuple frames — no per-frame dicts, no redundant env/axiom_scope/restricted.
-           axiom_scope and restricted are invariant within a single _eval call.
-        4. Rewrite cache — keyed by expression identity, populated after first _rewrite.
-        """
+    def _eval_loop(self, expr: Sentence, env, axiom_scope, restricted, stack: list) -> Sentence:
+        """Iterative evaluator with delta-compressed stack."""
 
         # -- Stack & result register --
-        stack: list = []
         result: Engine.StackSentence = None
         observer = self._eval_observer
-        _rewrite_cache: dict = {}  # id(expr) → rewritten result
+        _rewrite_cache: dict = {}
         tracing = self._tracing
         tracer_stack = self._tracer_stack  # instance-level, spans recursive _eval calls
 
@@ -590,8 +601,8 @@ class Engine(EngineProtocol):
                                 # Trail: mutations to env will be undone by _K_TRAIL_UNDO
                                 trail: list[tuple] = []
                                 stack.append((_K_TRAIL_UNDO, trail))
-                                # [tag, pairs, defn, idx, sub_bindings, trail]
-                                stack.append([_K_BIND_PAIR, pairs, defn, 0, {}, trail])
+                                # [tag, pairs, defn, idx, sub_bindings, trail, evaluated_vals]
+                                stack.append([_K_BIND_PAIR, pairs, defn, 0, {}, trail, []])
                                 expr = pairs[0][1]
                                 continue
                             else:
@@ -600,7 +611,10 @@ class Engine(EngineProtocol):
 
                 # ── if ──
                 if head == IF:
-                    _, cond_expr, then_expr, else_expr = expr
+                    if len(expr) < 4 or len(expr) % 2 != 0:
+                        raise SyntaxError(f"if expects an odd number of arguments >= 3: {to_sexp(expr)}")
+                    cond_expr, then_expr = expr[1], expr[2]
+                    else_expr = expr[3] if len(expr) == 4 else [IF] + list(expr[3:])
                     # (tag, then, else) — no env/axiom_scope/restricted needed
                     stack.append((_K_IF_COND, then_expr, else_expr))
                     expr = cond_expr
@@ -608,11 +622,21 @@ class Engine(EngineProtocol):
 
                 # ── let ──
                 if head == LET:
-                    _, bindings_expr, body = expr
+                    if len(expr) < 3:
+                        raise SyntaxError(f"let expects bindings and body: {to_sexp(expr)}")
+                    bindings_expr = expr[1]
+                    bodies = expr[2:]
+                    body = bodies[0] if len(bodies) == 1 else [SELF] + list(bodies)
                     assert isinstance(
                         bindings_expr, (list, tuple)
                     ), f"let bindings must be a list, got {type(bindings_expr)}"
-                    let_bindings = [b for b in bindings_expr if isinstance(b, (list, tuple))]
+                    let_bindings: list[Any]  # (name value) pairs, flat or nested
+                    if bindings_expr and isinstance(bindings_expr[0], Symbol) and len(bindings_expr) % 2 == 0:
+                        let_bindings = [
+                            (bindings_expr[i], bindings_expr[i + 1]) for i in range(0, len(bindings_expr), 2)
+                        ]
+                    else:
+                        let_bindings = [b for b in bindings_expr if isinstance(b, (list, tuple))]
                     if let_bindings:
                         # Trail: undo env mutations when let scope exits
                         trail = []
@@ -661,8 +685,8 @@ class Engine(EngineProtocol):
                     if basis == SELF:
                         expr = expr[2]
                         continue
-                    # (tag, basis_symbol, body)
-                    stack.append((_K_PROJECT_BASIS, basis, expr[2]))
+                    # (tag, basis_symbol, extra_args)
+                    stack.append((_K_PROJECT_BASIS, basis, expr[2:]))
                     expr = basis
                     continue
 
@@ -700,6 +724,10 @@ class Engine(EngineProtocol):
 
                     # --- Resolve head inline (avoid _K_HEAD for Symbols) ---
                     if isinstance(head, Symbol):
+                        if self._entity_aliases:
+                            h_canon = self._resolve_entity_alias(str(head))
+                            if h_canon != str(head):
+                                head = Symbol(h_canon)
                         if head in env:
                             head_val = env[head]
                         else:
@@ -707,24 +735,22 @@ class Engine(EngineProtocol):
                             if not restricted and hname in self.terms:
                                 defn = self.terms[hname].definition
                                 if defn is not None:
-                                    if isinstance(defn, (list, tuple)):
-                                        # Compound definition — must fully eval.
-                                        # Push _K_HEAD, evaluate defn.
-                                        stack.append((_K_HEAD, expr))
-                                        expr = defn
-                                        continue
-                                    else:
-                                        head_val = defn  # atom (alias)
-                                        # Trace: alias term resolves to another named entity
+                                    if isinstance(defn, (list, tuple, Symbol)):
+                                        # Compound or alias definition — must fully eval.
                                         if tracing and isinstance(defn, Symbol):
                                             dname = str(defn)
                                             if dname in self.terms or dname in self.theorems or dname in self.facts:
                                                 self._trace_log.append((hname, [("resolve", dname)]))
+                                        stack.append((_K_HEAD, expr))
+                                        expr = defn
+                                        continue
+                                    else:
+                                        head_val = defn  # literal atom
                                 else:
                                     head_val = head  # forward-declared
                             elif not restricted and hname in self.theorems:
                                 wff = self.theorems[hname].wff
-                                if isinstance(wff, (list, tuple)):
+                                if isinstance(wff, (list, tuple, Symbol)):
                                     stack.append((_K_HEAD, expr))
                                     expr = wff
                                     continue
@@ -847,11 +873,17 @@ class Engine(EngineProtocol):
                             result = head_val(*args)
                             log.info("_eval callable result=%r", result)
                             if result is False and head == EQ and any(isinstance(a, (list, tuple)) for a in args):
-                                left_rw = self._rewrite(args[0], axiom_scope=axiom_scope)
-                                right_rw = self._rewrite(args[1], axiom_scope=axiom_scope)
-                                log.info("_eval EQ rewrite fallback: left_rw=%r right_rw=%r", left_rw, right_rw)
-                                if left_rw == right_rw or left_rw == args[1] or right_rw == args[0]:
-                                    result = True
+                                if len(args) >= 2:
+                                    from ..default_system_settings import typed_equal
+
+                                    rewritten_args = [self._rewrite(a, axiom_scope=axiom_scope) for a in args]
+                                    log.info("_eval EQ rewrite fallback: rewritten=%r", rewritten_args)
+                                    a0, r0 = args[0], rewritten_args[0]
+                                    if all(
+                                        typed_equal(r0, ri) or typed_equal(r0, ai) or typed_equal(a0, ri)
+                                        for ai, ri in zip(args[1:], rewritten_args[1:])
+                                    ):
+                                        result = True
                         else:
                             formal_expr = frame[7]
                             ev = [head_val] + args
@@ -897,20 +929,14 @@ class Engine(EngineProtocol):
                         break
 
                 elif tag == _K_BIND_PAIR:
-                    # frame: [tag, pairs, defn, idx, sub_bindings, trail]
+                    # frame: [tag, pairs, defn, idx, sub_bindings, trail, evaluated_vals]
                     pairs = frame[1]
                     idx = frame[3]
                     sub_bindings = frame[4]
                     trail = frame[5]
+                    evaluated_vals = frame[6]
                     pair = pairs[idx]
-                    val = result
-                    # Trail-set
-                    key = pair[0]
-                    old = env.get(key, _MISSING)
-                    trail.append((key, old))
-                    env[key] = val
-                    if not isinstance(val, (list, tuple)):
-                        sub_bindings[key] = val
+                    evaluated_vals.append((pair[0], result))
                     idx += 1
                     frame[3] = idx
                     if idx < len(pairs):
@@ -918,8 +944,15 @@ class Engine(EngineProtocol):
                         break
                     else:
                         stack.pop()
+                        # Simultaneous bind: apply all env mutations after every value is evaluated
+                        for key, val in evaluated_vals:
+                            old = env.get(key, _MISSING)
+                            trail.append((key, old))
+                            env[key] = val
+                            if not isinstance(val, (list, tuple)):
+                                sub_bindings[key] = val
                         defn = frame[2]
-                        assert defn is not None  # defn set at _K_LET_BIND push
+                        assert defn is not None
                         bound = substitute(defn, sub_bindings) if sub_bindings else defn
                         expr = bound
                         break
@@ -1004,12 +1037,11 @@ class Engine(EngineProtocol):
                         continue
 
                 elif tag == _K_PROJECT_BASIS:
-                    # frame: (_K_PROJECT_BASIS, basis_symbol, body)
+                    # frame: (_K_PROJECT_BASIS, basis_symbol, extra_args)
                     stack.pop()
                     basis_val = result
                     if callable(basis_val):
-                        body = frame[2]
-                        result = basis_val(frame[1], *([body] if not isinstance(body, (list, tuple)) else [body]))
+                        result = basis_val(frame[1], *frame[2])
                         continue
                     raise TypeError(f"project basis is not callable: {basis_val!r}")
 
@@ -1017,7 +1049,6 @@ class Engine(EngineProtocol):
                 # Stack empty — we're done
                 if tracing and tracer_stack:
                     log.info("trace: _eval returning with %d stale tracer_stack entries", len(tracer_stack))
-                assert result is not None  # _eval always produces a value
                 return result
 
     # Single-slot for tail-call signaling (avoids tuple allocation)
@@ -1027,18 +1058,10 @@ class Engine(EngineProtocol):
         """Lazy rewrite path for non-callable heads.
 
         Returns result value, or _TAIL_CALL sentinel (sets self._tc_expr).
-        Uses cache to skip redundant _rewrite calls.
         """
         formal_expr = [head_val] + lazy_args
 
-        # --- Rewrite (with cache) ---
-        eid = id(original_expr)
-        cached = cache.get(eid)
-        if cached is not None:
-            rewritten = cached
-        else:
-            rewritten = self._rewrite(formal_expr, axiom_scope=axiom_scope)
-            cache[eid] = rewritten
+        rewritten = self._rewrite(formal_expr, axiom_scope=axiom_scope)
 
         if rewritten != formal_expr:
             new_head = rewritten[0] if isinstance(rewritten, (list, tuple)) and rewritten else rewritten
@@ -1274,27 +1297,28 @@ class Engine(EngineProtocol):
     # ----------------------------------------------------------
 
     def _check_sources_grounded(self, using: list[str]) -> list[str]:
-        """Check if any source in `:using` has unverified evidence.
+        """Check if any source in `:using` (transitively) has unverified evidence.
 
         Returns list of ungrounded source names.
         """
         ungrounded = []
-        for src_name in using:
-            origin = None
+        for src_name in self._expand_using(using):
+            origins = []
             if src_name in self.facts:
-                origin = self.facts[src_name].origin
+                origins.append(self.facts[src_name].origin)
             if src_name in self.axioms:
-                origin = self.axioms[src_name].origin
+                origins.append(self.axioms[src_name].origin)
             if src_name in self.theorems:
-                origin = self.theorems[src_name].origin
+                origins.append(self.theorems[src_name].origin)
             if src_name in self.terms:
-                origin = self.terms[src_name].origin
+                origins.append(self.terms[src_name].origin)
 
-            if isinstance(origin, Evidence) and not origin.is_grounded:
-                ungrounded.append(src_name)
-            # If origin is "potential fabrication" string from a prior derive
-            if isinstance(origin, str) and "potential fabrication" in origin:
-                ungrounded.append(src_name)
+            for origin in origins:
+                if (isinstance(origin, Evidence) and not origin.is_grounded) or (
+                    isinstance(origin, str) and "potential fabrication" in origin
+                ):
+                    ungrounded.append(src_name)
+                    break
 
         return ungrounded
 
@@ -1471,8 +1495,9 @@ class Engine(EngineProtocol):
         else:
             origin = "derived"
 
-        thm = Theorem(name=name, wff=wff, derivation=using, origin=origin)
+        thm = Theorem(name=name, wff=wff, derivation=using, origin=origin, rules_from=list(rules_from))
         self.theorems[name] = thm
+        self._rules_version = getattr(self, "_rules_version", 0) + 1
         return thm
 
     # ----------------------------------------------------------
@@ -1599,55 +1624,64 @@ class Engine(EngineProtocol):
         substitute_val = self._resolve_value(with_)
 
         affected = self._dependents(replace, exclude_diff=name)
+        saved_terms = {
+            Symbol(dn): self.env.pop(Symbol(dn)) for dn, dk in affected if dk == "term" and Symbol(dn) in self.env
+        }
 
         divergences: dict[str, list] = {}
-        for dep_name, dep_kind in affected:
-            if dep_kind == "term":
-                term_def = self.terms[dep_name].definition
-                if term_def is None:
-                    continue  # forward-declared primitive — no definition to diverge
-                defn = term_def
-            elif dep_kind == "fact":
-                defn = self.facts[dep_name].wff
-            elif dep_kind == "axiom":
-                defn = self.axioms[dep_name].wff
-            elif dep_kind == "theorem":
-                defn = self.theorems[dep_name].wff
-            elif dep_kind == "diff":
-                # The dependent diff references the replaced symbol
-                # in its :replace or :with — flag as contaminated.
-                dep_params = self.diffs[dep_name]
-                divergences[dep_name] = [
-                    f"diff({dep_params['replace']} vs {dep_params['with']})",
-                    f"<contaminated: references {replace}>",
-                ]
-                continue
-            else:
-                continue
+        try:
+            for dep_name, dep_kind in affected:
+                if dep_kind == "term":
+                    term_def = self.terms[dep_name].definition
+                    if term_def is None:
+                        continue  # forward-declared primitive — no definition to diverge
+                    defn = term_def
+                elif dep_kind == "fact":
+                    defn = self.facts[dep_name].wff
+                elif dep_kind == "axiom":
+                    defn = self.axioms[dep_name].wff
+                elif dep_kind == "theorem":
+                    defn = self.theorems[dep_name].wff
+                elif dep_kind == "diff":
+                    # The dependent diff references the replaced symbol
+                    # in its :replace or :with — flag as contaminated.
+                    dep_params = self.diffs[dep_name]
+                    divergences[dep_name] = [
+                        f"diff({dep_params['replace']} vs {dep_params['with']})",
+                        f"<contaminated: references {replace}>",
+                    ]
+                    continue
+                else:
+                    continue
 
-            # For theorems found via .derivation whose WFF is already
-            # evaluated to a literal: substitution into the WFF won't
-            # change anything, but the derivation *used* the replaced
-            # symbol so the result is contaminated.  Flag as divergent
-            # since re-derivation with different input could change
-            # the outcome.
-            if (
-                dep_kind == "theorem"
-                and not self._expr_references(defn, replace)
-                and replace in self.theorems[dep_name].derivation
-            ):
-                divergences[dep_name] = [defn, f"<contaminated: uses {replace}>"]
-                continue
+                # For theorems found via .derivation whose WFF is already
+                # evaluated to a literal: substitution into the WFF won't
+                # change anything, but the derivation *used* the replaced
+                # symbol so the result is contaminated.  Flag as divergent
+                # since re-derivation with different input could change
+                # the outcome.
+                from ..default_system_settings import typed_equal
 
-            try:
-                result_a = self.evaluate(defn)
-                result_b = self.evaluate(defn, {Symbol(replace): substitute_val})
-            except (NameError, TypeError):
-                # Formal expressions — compare structurally via substitution
-                result_a = defn
-                result_b = substitute(defn, {Symbol(replace): substitute_val})
-            if result_a != result_b:
-                divergences[dep_name] = [result_a, result_b]
+                if (
+                    dep_kind == "theorem"
+                    and not typed_equal(original, substitute_val)
+                    and not self._expr_references(defn, replace)
+                    and replace in self.theorems[dep_name].derivation
+                ):
+                    divergences[dep_name] = [defn, f"<contaminated: uses {replace}>"]
+                    continue
+
+                try:
+                    result_a = self.evaluate(defn)
+                    result_b = self.evaluate(defn, {Symbol(replace): substitute_val})
+                except (NameError, TypeError):
+                    # Formal expressions — compare structurally via substitution
+                    result_a = defn
+                    result_b = substitute(defn, {Symbol(replace): substitute_val})
+                if not typed_equal(result_a, result_b):
+                    divergences[dep_name] = [result_a, result_b]
+        finally:
+            self.env.update(saved_terms)
 
         return DiffResult(
             name=name,
@@ -1690,7 +1724,8 @@ class Engine(EngineProtocol):
             del self.env[Symbol(name)]
         if not removed:
             raise KeyError(f"Unknown: {name}")
-        self.dsl.typing.forget(name)
+        self._rules_version = getattr(self, "_rules_version", 0) + 1
+        self.dsl.forget(name)
         log.debug("'%s' retracted from system", name)
 
     def rederive(self, name: str):
@@ -1703,15 +1738,32 @@ class Engine(EngineProtocol):
             raise KeyError(f"Unknown theorem: {name}")
         thm = self.theorems[name]
 
+        # Re-evaluate WFF as in derive() so false theorems are never cleared:
+        # its sources are its derivation, its rules the ones derive scoped
+        if self.strict_derive:
+            restricted_env = self._build_restricted_env(thm.derivation)
+            axiom_scope = self._collect_using_rules(thm.rules_from if thm.rules_from is not None else thm.derivation)
+            result = self._eval(thm.wff, restricted_env, axiom_scope=axiom_scope, restricted=True)
+        else:
+            result = self.evaluate(thm.wff)
+        does_not_hold = result is False or result is None
+        self.dsl.derived(name, result)
+
         # Re-derive: re-check sources and replace with updated origin
         ungrounded = self._check_sources_grounded(thm.derivation)
+        issues = []
+        if does_not_hold:
+            issues.append("does not hold (evaluated to False)")
         if ungrounded:
-            new_origin = f"potential fabrication — derived from unverified: {', '.join(ungrounded)}"
+            issues.append(f"derived from unverified: {', '.join(ungrounded)}")
             log.warning("Rederive '%s': still has unverified sources: %s", name, ", ".join(ungrounded))
+        if issues:
+            new_origin = f"potential fabrication — {'; '.join(issues)}"
         else:
             new_origin = "derived"
             log.info("Rederive '%s': sources now verified — cleared", name)
         self.theorems[name] = replace(thm, origin=new_origin)
+        self._rules_version = getattr(self, "_rules_version", 0) + 1
 
     # ----------------------------------------------------------
     # Consistency
@@ -1913,6 +1965,7 @@ class Engine(EngineProtocol):
 
         ax = Axiom(name=name, wff=wff, origin=origin, using=tuple(using or ()))
         self.axioms[name] = ax
+        self._rules_version = getattr(self, "_rules_version", 0) + 1
         self._register_if_definition(name, wff)
         return ax
 

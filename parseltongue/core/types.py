@@ -175,23 +175,46 @@ class NodeType:
 # ============================================================
 
 
+def _fn_parts(t: Type) -> "tuple[tuple[Type, ...], Type | None, Type]":
+    """Split a function type into ``(fixed_params, rest_elem_or_None, ret)``."""
+    params, ret = t.args[:-1], t.args[-1]
+    if params and params[-1].name == REST_C:
+        return params[:-1], params[-1].args[0], ret
+    return params, None, ret
+
+
 def is_subtype(a: Type, b: Type) -> bool:
     """Whether every value of ``a`` is a value of ``b``."""
     if a == b or a == ANY or b == ANY or a.var or b.var:
         return True  # Any is consistent with every type in both directions (gradual typing)
-    if b.is_union:
-        return any(is_subtype(a, m) for m in b.args)
     if a.is_union:
         return all(is_subtype(m, b) for m in a.args)
+    if b.is_union and any(is_subtype(a, m) for m in b.args):
+        return True
     if a.is_list and b.is_list:
         return is_subtype(element(a), element(b))
     if a.is_record and b.is_record:
         return all((fa := a.field(lab)) is not None and is_subtype(fa, fb) for lab, fb in zip(b.labels, b.args))
     if a.is_fn and b.is_fn:
-        if len(a.args) != len(b.args):
+        af, ar, aret = _fn_parts(a)
+        bf, br, bret = _fn_parts(b)
+        if ar is None and br is not None:
             return False
-        params_ok = all(is_subtype(pb, pa) for pa, pb in zip(a.args[:-1], b.args[:-1]))
-        return params_ok and is_subtype(a.args[-1], b.args[-1])
+        if ar is None and len(af) != len(bf):
+            return False
+        if ar is not None and len(bf) < len(af):
+            return False
+        # Contravariant in parameters: every parameter b may pass must fit a
+        for i, pb in enumerate(bf):
+            pa = af[i] if i < len(af) else ar
+            assert pa is not None
+            if not is_subtype(pb, pa):
+                return False
+        if br is not None:
+            assert ar is not None
+            if not is_subtype(br, ar):
+                return False
+        return is_subtype(aret, bret)
     return a.base is not None and is_subtype(a.base, b)
 
 
@@ -199,10 +222,12 @@ def assignable(value: NodeType, target: Type) -> bool:
     """Whether a value of ``value``'s type may stand where ``target`` is expected."""
     if target == ANY or value.type == ANY or target.var or value.type.var:
         return True
-    if target.is_union:
-        return any(assignable(value, m) for m in target.args)
+    if value.type.is_union:
+        return all(assignable(NodeType(m, value.declared), target) for m in value.type.args)
     if value.declared:
         return is_subtype(value.type, target)
+    if target.is_union:
+        return any(assignable(value, m) for m in target.args)
     # Inferred: admitted by the target's representation
     rep = target.representation
     if rep == ANY:
@@ -284,13 +309,21 @@ def type_of_value(value: object) -> Type:
 
 
 def _keyword_list(value: object) -> bool:
-    """A record value: an even-length list alternating :keywords and values."""
+    """A record value: an even-length list alternating distinct valid :keywords and values."""
     if not isinstance(value, (list, tuple)) or not value or len(value) % 2:
         return False
-    return all(
-        isinstance(value[i], str) and not isinstance(value[i], Symbol) and str(value[i]).startswith(":")
-        for i in range(0, len(value), 2)
-    )
+    seen: set[str] = set()
+    for i in range(0, len(value), 2):
+        k = value[i]
+        if not (isinstance(k, str) and not isinstance(k, Symbol) and k.startswith(":")):
+            return False
+        name = k[1:]
+        if not name or not (name[0].isalpha() or name[0] == "_") or any(ch.isspace() for ch in name):
+            return False
+        if name in seen:
+            return False
+        seen.add(name)
+    return True
 
 
 # ============================================================
@@ -298,7 +331,7 @@ def _keyword_list(value: object) -> bool:
 # ============================================================
 
 
-def parse_type(expr: object, types: "dict[str, Type]") -> "Type | str":
+def parse_type(expr: object, types: "dict[str, Type]", *, _allow_rest: bool = False) -> "Type | str":
     """A type expression as a ``Type``, or the reason it is not one."""
     if isinstance(expr, Symbol):
         s = str(expr)
@@ -319,6 +352,27 @@ def parse_type(expr: object, types: "dict[str, Type]") -> "Type | str":
         return record(fields)
     if isinstance(expr, (list, tuple)) and expr and isinstance(expr[0], Symbol):
         head = str(expr[0])
+        if head == FN_C:
+            raw_args = expr[1:]
+            if not raw_args:
+                return f"({head} …) is not a type constructor (List, ->, union)"
+            parsed = [parse_type(a, types, _allow_rest=(i == len(raw_args) - 2)) for i, a in enumerate(raw_args)]
+            for p in parsed:
+                if isinstance(p, str):
+                    return p
+            args = tuple(p for p in parsed if isinstance(p, Type))
+            if any(a.name == REST_C for a in args[:-2]) or args[-1].name == REST_C:
+                return "(Rest T) is only the last parameter of a function type"
+            return fn(args[:-1], args[-1])
+        if head == REST_C:
+            if not _allow_rest:
+                return "(Rest T) is only valid as the last parameter of a function type (-> …)"
+            if len(expr) != 2:
+                return "(Rest T) expects a single element type"
+            inner = parse_type(expr[1], types)
+            if isinstance(inner, str):
+                return inner
+            return Type(REST_C, args=(inner,))
         parsed = [parse_type(a, types) for a in expr[1:]]
         for p in parsed:
             if isinstance(p, str):
@@ -326,12 +380,6 @@ def parse_type(expr: object, types: "dict[str, Type]") -> "Type | str":
         args = tuple(p for p in parsed if isinstance(p, Type))
         if head == LIST_C and len(args) == 1:
             return list_of(args[0])
-        if head == FN_C and len(args) >= 1:
-            if any(a.name == REST_C for a in args[:-2]) or args[-1].name == REST_C:
-                return "(Rest T) is only the last parameter of a function type"
-            return fn(args[:-1], args[-1])
-        if head == REST_C and len(args) == 1:
-            return Type(REST_C, args=args)
         if head == UNION_C and len(args) >= 2:
             return union(*args)
         return f"({head} …) is not a type constructor (List, ->, union)"
@@ -355,9 +403,10 @@ def type_to_sexp(t: Type) -> object:
 # ============================================================
 
 _LOGIC = frozenset({"and", "or", "not", "implies"})
-_ARITH = frozenset({"+", "-", "*", "/", "%"})
+_ARITH = frozenset({"+", "-", "*", "/", "%", "mod"})
 _ORDER = frozenset({">", "<", ">=", "<="})
 _EQUALITY = frozenset({"=", "!="})
+BUILTIN_OPERATORS = _LOGIC | _ARITH | _ORDER | _EQUALITY | frozenset({"get", "if", "let", "quote", "strict"})
 
 
 @dataclass
@@ -374,7 +423,7 @@ def substitute_type(t: Type, subst: "dict[str, Type]") -> Type:
     if t.var:
         return subst.get(t.name, t)
     if t.args:
-        return Type(t.name, args=tuple(substitute_type(a, subst) for a in t.args))
+        return Type(t.name, args=tuple(substitute_type(a, subst) for a in t.args), labels=t.labels)
     return t
 
 
@@ -393,32 +442,57 @@ def unify(param: Type, arg: NodeType, subst: "dict[str, Type]") -> bool:
         return False
     if param.is_list and arg.type.representation.is_list:
         return unify(element(param), NodeType(element(arg.type), arg.declared), subst)
-    if param.is_fn and arg.type.is_fn and arg.type.args[:-1] and arg.type.args[-2].name == REST_C:
-        # A variadic argument function accepts any arity: each parameter meets its rest element
-        rest = arg.type.args[-2].args[0]
-        for p in param.args[:-1]:
-            if p.var:
-                unify(p, NodeType(rest, True), subst)
-            elif not is_subtype(substitute_type(p, subst), rest):
+    if param.is_record and arg.type.representation.is_record:
+        for lab, pft in zip(param.labels, param.args):
+            aft = arg.type.field(lab)
+            if aft is None:
                 return False
-        return unify(param.args[-1], NodeType(arg.type.args[-1], True), subst)
-    if param.is_fn and arg.type.is_fn and param.args[:-1] and param.args[-2].name == REST_C:
-        # A variadic parameter function accepts a function of any arity: each of its parameters meets the rest
-        rest = param.args[-2].args[0]
-        for a in arg.type.args[:-1]:
-            if rest.var or a.var:
-                unify(rest, NodeType(a, True), subst)
-            elif not is_subtype(substitute_type(rest, subst), a):
+            f_decl = arg.declared or (not aft.builtin and aft.base is not None)
+            if not unify(pft, NodeType(aft, f_decl), subst):
                 return False
-        return unify(param.args[-1], NodeType(arg.type.args[-1], True), subst)
-    if param.is_fn and arg.type.is_fn and len(param.args) == len(arg.type.args):
-        # Contravariant in the parameters: the argument function must accept what the parameter's would
-        for p, a in zip(param.args[:-1], arg.type.args[:-1]):
-            if p.var or a.var:
-                unify(p, NodeType(a, True), subst)
-            elif not is_subtype(substitute_type(p, subst), a):
+        return True
+    if param.is_fn and arg.type.is_fn:
+        pf, pr, pret = _fn_parts(param)
+        af, ar, aret = _fn_parts(arg.type)
+        if ar is None and pr is None:
+            if len(af) != len(pf):
                 return False
-        return unify(param.args[-1], NodeType(arg.type.args[-1], True), subst)
+            for p, a in zip(pf, af):
+                if p.var or a.var:
+                    if not unify(p, NodeType(a, True), subst):
+                        return False
+                elif not is_subtype(substitute_type(p, subst), a):
+                    return False
+        elif ar is not None:
+            # Variadic argument function: requires at least len(af) args, then any number of ar
+            if len(pf) < len(af):
+                return False
+            for i, p in enumerate(pf):
+                a = af[i] if i < len(af) else ar
+                if p.var or a.var:
+                    if not unify(p, NodeType(a, True), subst):
+                        return False
+                elif not is_subtype(substitute_type(p, subst), a):
+                    return False
+            if pr is not None:
+                if pr.var or ar.var:
+                    if not unify(pr, NodeType(ar, True), subst):
+                        return False
+                elif not is_subtype(substitute_type(pr, subst), ar):
+                    return False
+        else:
+            # Variadic parameter function accepts a fixed-arity argument function (e.g. apply)
+            assert pr is not None
+            if len(af) < len(pf):
+                return False
+            for i, a in enumerate(af):
+                p = pf[i] if i < len(pf) else pr
+                if p.var or a.var:
+                    if not unify(p, NodeType(a, True), subst):
+                        return False
+                elif not is_subtype(substitute_type(p, subst), a):
+                    return False
+        return unify(pret, NodeType(aret, True), subst)
     return assignable(arg, substitute_type(param, subst))
 
 
@@ -450,25 +524,57 @@ def infer(expr: object, env: TypeEnv, errors: list[str]) -> NodeType:
     if head == "quote":
         # A quoted list is a list (or record) value, a quoted symbol a symbol
         return NodeType(type_of_value(args[0])) if len(args) == 1 else NodeType(ANY)
-    if head == "get" and len(args) == 2:
+    if head == "get" and len(args) >= 2:
         rec = infer(args[0], env, errors)
-        label = str(args[1])[1:] if isinstance(args[1], str) and str(args[1]).startswith(":") else None
-        if rec.type == ANY or rec.type.var:
-            return NodeType(ANY)
-        if not rec.type.representation.is_record:
-            errors.append(f"(get …): {_show(args[0])} is {rec}, not a record")
-            return NodeType(ANY)
-        ft = rec.type.field(label) if label is not None else None
-        if ft is None:
-            errors.append(f"(get …): {rec.type} has no field {args[1]}")
-            return NodeType(ANY)
-        return NodeType(ft, declared=rec.declared)
+        for field_arg in args[1:]:
+            label = str(field_arg)[1:] if isinstance(field_arg, str) and str(field_arg).startswith(":") else None
+            if rec.type == ANY or rec.type.var:
+                infer(field_arg, env, errors)
+                rec = NodeType(ANY)
+                continue
+            if not rec.type.representation.is_record:
+                errors.append(f"(get …): {_show(args[0])} is {rec}, not a record")
+                return NodeType(ANY)
+            if label is None and (
+                (isinstance(field_arg, Symbol) and str(field_arg).startswith("?"))
+                or isinstance(field_arg, (list, tuple))
+            ):
+                infer(field_arg, env, errors)
+                rec = NodeType(ANY)
+                continue
+            ft = rec.type.field(label) if label is not None else None
+            if ft is None:
+                errors.append(f"(get …): {rec.type} has no field {field_arg}")
+                return NodeType(ANY)
+            rec = NodeType(ft, declared=rec.declared or (not ft.builtin and ft.base is not None))
+        return rec
     if head == "strict" and len(args) == 1:
         return infer(args[0], env, errors)
-    if head == "if" and len(args) == 3:
-        _expect(args[0], infer(args[0], env, errors), BOOL, "if", errors, env)
-        a, b = infer(args[1], env, errors), infer(args[2], env, errors)
-        return a if a == b else NodeType(union(a.type, b.type))
+    if head == "let" and len(args) >= 2 and isinstance(args[0], (list, tuple)):
+        local_nodes = dict(env.nodes)
+        local_env = TypeEnv(local_nodes, env.vars, env.constraints)
+        raw_bindings = args[0]
+        pairs: list[_Any]  # (name value) pairs, flat or nested
+        if raw_bindings and isinstance(raw_bindings[0], Symbol) and len(raw_bindings) % 2 == 0:
+            pairs = [(raw_bindings[i], raw_bindings[i + 1]) for i in range(0, len(raw_bindings), 2)]
+        else:
+            pairs = [b for b in raw_bindings if isinstance(b, (list, tuple)) and len(b) == 2]
+        for bname, bval in pairs:
+            local_nodes[str(bname)] = infer(bval, local_env, errors)
+        result_t = NodeType(ANY)
+        for body_expr in args[1:]:
+            result_t = infer(body_expr, local_env, errors)
+        return result_t
+    if head == "if" and len(args) >= 3 and len(args) % 2 == 1:
+        branches: list[NodeType] = []
+        for i in range(0, len(args) - 1, 2):
+            _expect(args[i], infer(args[i], env, errors), BOOL, "if", errors, env)
+            branches.append(infer(args[i + 1], env, errors))
+        branches.append(infer(args[-1], env, errors))
+        first = branches[0]
+        if all(b == first for b in branches[1:]):
+            return first
+        return NodeType(union(*[b.type for b in branches]), declared=all(b.declared for b in branches))
 
     types = [infer(a, env, errors) for a in args]
     if head is not None:
@@ -487,15 +593,16 @@ def infer(expr: object, env: TypeEnv, errors: list[str]) -> NodeType:
         and all(_listish(at.type) or at.type == ANY for at in types)
     ):
         # + on lists concatenates them
-        return NodeType(list_of(union(*[element(at.type) if at.type.is_list else ANY for at in types])))
+        return NodeType(list_of(union(*[element(at.type) if at.type.representation.is_list else ANY for at in types])))
     if head in _ARITH:
         for a, at in zip(args, types):
             _expect(a, at, NUM, head, errors, env)
         return NodeType(NUM)
     if head in _ORDER:
+        ordered_target = next((at.type for at in types if ordering(at.type) is not None), NUM)
         for a, at in zip(args, types):
             if ordering(at.type) is None:
-                _expect(a, at, NUM, head, errors, env)
+                _expect(a, at, ordered_target, head, errors, env)
         _all_comparable(head, args, types, errors)
         return NodeType(BOOL)
     if head in _EQUALITY:
@@ -524,9 +631,13 @@ def _apply(head: str, signature: Type, args, types: list[NodeType], errors: list
 
 def _listish(t: Type) -> bool:
     """A list, or a union whose every member is a list or unknown, with at least one list."""
-    if t.is_list:
+    if t.representation.is_list:
         return True
-    return t.is_union and any(m.is_list for m in t.args) and all(m.is_list or m == ANY for m in t.args)
+    return (
+        t.is_union
+        and any(m.representation.is_list for m in t.args)
+        and all(m.representation.is_list or m == ANY for m in t.args)
+    )
 
 
 def _expect(
@@ -579,7 +690,12 @@ def infer_signature(rules: "list[tuple[list, object]]", nodes: "dict[str, NodeTy
                 t = first.constraints.get(str(p)) or tvar(str(p))
                 bound[str(p)] = t
             elif isinstance(p, (list, tuple)):
-                t = LIST
+                if _keyword_list(p) or (
+                    p and isinstance(p[0], Symbol) and str(p[0]) in nodes and nodes[str(p[0])].type.is_fn
+                ):
+                    t = infer(p, TypeEnv(nodes), []).type
+                else:
+                    t = LIST
             else:
                 t = infer(p, TypeEnv(nodes), []).type
             types.append(t)
@@ -745,12 +861,21 @@ class TypeState:
                 del pending[name]
                 progressed = True
             if not progressed:
-                raise ValueError(f"types derive from types that are not serialized: {', '.join(sorted(pending))}")
+                # A base type was retracted before serialization — restore remaining types with base=ANY
+                for name, d in list(pending.items()):
+                    state.types[name] = Type(
+                        name,
+                        base=ANY,
+                        members=tuple(d["members"]) if d.get("members") is not None else None,
+                        order=tuple(d["order"]) if d.get("order") is not None else None,
+                        where=deserialize_sexp(d["where"]) if d.get("where") is not None else None,
+                    )
+                    del pending[name]
 
         def typ(raw: object) -> Type:
             t = parse_type(deserialize_sexp(raw), state.types)
             if isinstance(t, str):
-                raise ValueError(t)
+                return ANY
             return t
 
         state.nodes = {n: NodeType(typ(t), bool(declared)) for n, (t, declared) in data.get("nodes", {}).items()}

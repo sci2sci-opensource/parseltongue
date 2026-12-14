@@ -151,8 +151,8 @@ class Bench:
             self.integrity._state[path] = integrity
         if status:
             self.status._state[path] = status
-        # Background reload completed — swap in result
-        if integrity == Technician.VERIFIED and status == Technician.LIVE:
+        # Background reload completed — swap in fresh live result (both VERIFIED and CORRUPTED)
+        if integrity in (Technician.VERIFIED, Technician.CORRUPTED) and status == Technician.LIVE:
             bg = getattr(self._technician, "_bg_result", None)
             if bg is not None and bg[0] == path:
                 self._mem[path] = bg[1]
@@ -210,7 +210,7 @@ class Bench:
         result = self._ensure_live_result(path)
         engine = result.system.engine
         diff = engine.diffs[diff_name]
-        from .probe_core_to_consequence import Node, NodeKind
+        from .probe_core_to_consequence import Consumer, ConsumerInput, InputType, Layer, Node, NodeKind
         from .probe_core_to_consequence import probe as _probe
 
         l_struct = _probe(diff["replace"], engine)
@@ -220,14 +220,24 @@ class Bench:
         for struct in (l_struct, r_struct):
             inputs = [diff["replace"], diff["with"]]
             max_d = max(struct.depths.values()) if struct.depths else 0
-            struct.graph[diff_name] = Node(name=diff_name, kind=NodeKind.DIFF, value="", inputs=inputs)
-            struct.depths[diff_name] = max_d + 1
-            if struct.max_depth < max_d + 1:
-                struct.max_depth = max_d + 1
-            # Add to layers
-            while len(struct.layers) <= max_d + 1:
-                struct.layers.append([])
-            struct.layers[max_d + 1].append(diff_name)
+            diff_depth = max_d + 1
+            diff_node = Node(name=diff_name, kind=NodeKind.DIFF, value="", inputs=inputs)
+            struct.graph[diff_name] = diff_node
+            struct.depths[diff_name] = diff_depth
+            if struct.max_depth < diff_depth:
+                struct.max_depth = diff_depth
+            # Add to layers as proper Layer/Consumer objects
+            pulls = [
+                ConsumerInput(name=inp, input_type=InputType.PULL, source_depth=struct.depths.get(inp, 0))
+                for inp in inputs
+                if inp in struct.graph
+            ]
+            diff_consumer = Consumer(node=diff_node, pulls=pulls)
+            existing_layer = next((layer for layer in struct.layers if layer.depth == diff_depth), None)
+            if existing_layer is not None:
+                existing_layer.consumers.append(diff_consumer)
+            else:
+                struct.layers.append(Layer(depth=diff_depth, consumers=[diff_consumer]))
 
         diff_result = engine.eval_diff(diff_name)
 

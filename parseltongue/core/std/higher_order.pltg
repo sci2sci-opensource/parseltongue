@@ -19,7 +19,7 @@
 ; position, so f's axioms fire on the next rewrite pass.
 ; Fixed-arity variants cover common cases.
 
-(defterm apply :type (-> (-> (Rest ?A) ?B) (Rest ?A) ?B) :origin "higher-order function application — ?-var head dispatch")
+(defterm apply :type (-> (-> (Rest Any) ?B) (Rest Any) ?B) :origin "higher-order function application — ?-var head dispatch")
 
 (axiom apply-1 (= (apply ?f ?x) (?f ?x))
     :origin "unary: (apply f x) → (f x)")
@@ -59,4 +59,4 @@
 (derive higher-order-module-exists (= true true) :using (apply))
 (derive export-higher-order-module-exists
     (util.export higher-order-module-exists)
-    :using (util.export higher-order-module-exists))
+    :using (util.export util.export-base higher-order-module-exists))

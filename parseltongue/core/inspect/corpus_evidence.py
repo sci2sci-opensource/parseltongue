@@ -142,18 +142,25 @@ class CorpusEvidenceVerifier:
         directories instead of enumerating them (rglob through .git or a
         virtualenv costs minutes per claim).
         """
-        if scope and (self._root / scope).is_dir():
-            base = self._root / scope
-        elif scope:
-            # Scope names a document / file, not a directory — closure over
-            # the index alone; nothing on disk to walk.
-            return []
+        root_resolved = self._root.resolve()
+        if scope:
+            candidate = (self._root / scope).resolve()
+            try:
+                candidate.relative_to(root_resolved)
+            except ValueError:
+                return []
+            if candidate.is_dir():
+                base = candidate
+            else:
+                # Scope names a document / file, not a directory — closure over
+                # the index alone; nothing on disk to walk.
+                return []
         else:
-            base = self._root
+            base = root_resolved
         patterns = load_ignore_patterns(self._root)
         gaps = []
         for dirpath, dirnames, filenames in os.walk(base):
-            rel_dir = Path(dirpath).relative_to(self._root).as_posix()
+            rel_dir = Path(dirpath).resolve().relative_to(root_resolved).as_posix()
             # Prune ignored subtrees before descending
             dirnames[:] = [
                 d
@@ -174,7 +181,8 @@ class CorpusEvidenceVerifier:
 
     def _postings(self, query_text: str, scope: str, excludes: tuple) -> dict:
         """Evaluate a search query, restricted and post-filtered to the scope."""
-        expr = f'(in "{scope}" {query_text})' if scope else query_text
+        escaped_scope = scope.replace("\\", "\\\\").replace('"', '\\"')
+        expr = f'(in "{escaped_scope}" {query_text})' if scope else query_text
         sr = self._search.evaluate(expr)
         posting = self._search._system.posting_morphism.inverse(sr) if isinstance(sr, list) else {}
         out = {}

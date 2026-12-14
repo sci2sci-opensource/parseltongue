@@ -69,9 +69,19 @@ def _normalize_case(
                 )
             )
         processed = text.lower()
+        if len(processed) == len(text):
+            position_map = list(range(len(text)))
+        else:
+            chars: list[str] = []
+            position_map = []
+            for orig_idx, ch in enumerate(text):
+                low = ch.lower()
+                chars.append(low)
+                position_map.extend([orig_idx] * len(low))
+            processed = "".join(chars)
     else:
         processed = text
-    position_map = list(range(len(text)))
+        position_map = list(range(len(text)))
     return processed, position_map, transformations
 
 
@@ -262,6 +272,14 @@ def _normalize_stopwords(
                 penalty=config.get_penalty("stopword_removal") * 1.5,
             )
         )
+        if removed_dangerous_words:
+            transformations.append(
+                NormalizationTransformation(
+                    type="dangerous_stopword_removal",
+                    description=f"Removed potentially meaning-changing words: {', '.join(removed_dangerous_words)}",
+                    penalty=config.get_penalty("dangerous_stopword_removal"),
+                )
+            )
         normalized_text = words_to_keep[0]
         word_pos = text.lower().find(words_to_keep[0].lower())
         if 0 <= word_pos < len(position_map):
@@ -294,7 +312,9 @@ def _normalize_stopwords(
 
         if normalized_text and not normalized_text.endswith(" "):
             normalized_text += " "
-            if i > 0 and i - 1 < len(word_start_positions):
+            if normalized_map:
+                normalized_map.append(normalized_map[-1])
+            elif i > 0 and i - 1 < len(word_start_positions):
                 normalized_map.append(position_map[word_start_positions[i - 1]])
 
         if i < len(word_start_positions):

@@ -12,12 +12,13 @@ rounds. Validates that:
 import os
 import random
 import shutil
+import tempfile
 import unittest
 
 from ..inspect.search import Search
 from ..inspect.store import SearchStore, Store
 
-TEST_DIR = "/tmp/search-test"
+TEST_DIR = tempfile.mkdtemp(prefix="pg_search_test_")
 
 # ── Synthetic file generation ──
 

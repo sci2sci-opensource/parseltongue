@@ -207,13 +207,22 @@ def _iter_v1_documents(payload_path: Path, section: bytes) -> Iterator[tuple[str
             key_end = pos + 1
             while True:
                 key_end = mm.find(b'"', key_end)
-                if mm[key_end - 1 : key_end] != b"\\":
+                if key_end == -1:
+                    raise ValueError("v1 layout: unterminated JSON key string")
+                bs = 0
+                k = key_end - 1
+                while k > pos and mm[k : k + 1] == b"\\":
+                    bs += 1
+                    k -= 1
+                if bs % 2 == 0:
                     break
                 key_end += 1
             name = json.loads(mm[pos : key_end + 1])
             pos = key_end + 1
             assert mm[pos : pos + 1] == b":", "v1 layout: expected ':' after document name"
             pos += 1
+            while mm[pos : pos + 1] in (b" ", b"\t", b"\n", b"\r"):
+                pos += 1
             # Value — grow the window until raw_decode sees a complete object.
             size = window
             while True:

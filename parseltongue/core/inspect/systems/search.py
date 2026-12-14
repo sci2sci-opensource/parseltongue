@@ -182,6 +182,8 @@ class SearchSystem:
             return False
 
         def _and(*args):
+            if not args:
+                return {}
             sets = [_as_posting(a) for a in args]
             if _has_forms(sets):
                 return _delegate_ops("and", sets)
@@ -191,6 +193,8 @@ class SearchSystem:
             return result
 
         def _or(*args):
+            if not args:
+                return {}
             sets = [_as_posting(a) for a in args]
             if _has_forms(sets):
                 return _delegate_ops("or", sets)
@@ -200,6 +204,8 @@ class SearchSystem:
             return result
 
         def _not(*args):
+            if not args:
+                return {}
             resolved = [_as_posting(a) for a in args]
             if _has_forms(resolved):
                 return _delegate_ops("not", resolved)

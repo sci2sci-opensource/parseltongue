@@ -188,7 +188,9 @@ def _enrich_evidence(item: dict, atom: Any) -> None:
         if quote_details:
             ev_entry["quote_details"] = quote_details
         item["evidence"] = [ev_entry]
-    elif isinstance(atom, Theorem) or origin == "derived":
+    elif origin == "derived" or (
+        isinstance(atom, Theorem) and not (isinstance(origin, str) and "potential fabrication" in origin)
+    ):
         item["evidence"] = [{"status": "derived"}]
     elif isinstance(origin, str) and origin:
         item["evidence"] = [{"doc": origin, "status": "unverified"}]
