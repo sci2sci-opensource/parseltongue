@@ -113,7 +113,7 @@ function renderHealth() {
     items.forEach(r => {
       const clickable = typeof ITEM_BY_ID !== 'undefined' && ITEM_BY_ID[r.name];
       html += `<div class="bg-surface0 rounded-lg p-3 text-xs ${clickable ? 'cursor-pointer hover:bg-surface1' : ''}"`;
-      if (clickable) html += ` onclick="showDetail(ITEM_BY_ID['${r.name.replace(/'/g, "\\'")}'])"`;
+      if (clickable) html += ` onclick="showDetail(ITEM_BY_ID['${esc(r.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'"))}'])"`;
       html += `><span class="${color} font-bold">${icon} ${esc(r.name)}</span>`;
       html += ` <span class="text-overlay0">${esc(r.type)}</span>`;
       if (r.detail) html += `<div class="text-subtext mt-1">${esc(r.detail)}</div>`;

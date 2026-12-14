@@ -151,8 +151,8 @@ class Bench:
             self.integrity._state[path] = integrity
         if status:
             self.status._state[path] = status
-        # Background reload completed — swap in result
-        if integrity == Technician.VERIFIED and status == Technician.LIVE:
+        # Background reload completed — swap in fresh live result (both VERIFIED and CORRUPTED)
+        if integrity in (Technician.VERIFIED, Technician.CORRUPTED) and status == Technician.LIVE:
             bg = getattr(self._technician, "_bg_result", None)
             if bg is not None and bg[0] == path:
                 self._mem[path] = bg[1]

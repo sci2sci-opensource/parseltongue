@@ -282,7 +282,7 @@ class OperationsSystemV2:
         if not vec_indices:
             return apply_fn(*all_args)
         stripped = [self._strip_v(a) if i in vec_indices else a for i, a in enumerate(all_args)]
-        n = len(stripped[vec_indices[0]])
+        n = min(len(stripped[i]) for i in vec_indices)
         result = []
         for j in range(n):
             row = [stripped[i][j] if i in vec_indices else stripped[i] for i in range(len(stripped))]
@@ -334,7 +334,7 @@ class OperationsSystemV2:
                 return self._scope(scope_name, *arg[2:])
             # Is it a scope call?
             if head in self._scopes:
-                return self._scopes[head].evaluate(arg[1:] if len(arg) > 1 else arg)
+                return self._scope(head, *arg[1:]) if len(arg) > 1 else self._scopes[head].evaluate(arg)
             # Is it a fast op?
             if head in self._fast_ops:
                 result = self._fast_ops[head](arg[1:])

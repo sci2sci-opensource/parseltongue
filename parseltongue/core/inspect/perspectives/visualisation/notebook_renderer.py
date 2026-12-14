@@ -204,7 +204,10 @@ def _attach_types(node_index: dict, engine: object) -> None:
 
 # ── Markdown → HTML with footnote-style refs ──
 
-# Global footnote state (reset per build_notebook_html call)
+# Global footnote state (guarded by _build_lock and reset per build_notebook_html call)
+import threading as _threading
+
+_build_lock = _threading.Lock()
 _footnote_counter: int = 0
 _footnote_map: dict[str, int] = {}  # node_id → footnote number
 _ref_warnings: list[str] = []  # unresolved/ambiguous refs, surfaced after the build
@@ -588,9 +591,28 @@ def _resolve_node(name: str, node_index: dict) -> dict | None:
 
 def _highlight_pltg(code: str) -> str:
     escaped = html_mod.escape(code)
-    for kw in [":origin", ":evidence", ":quotes", ":using", ":bind", ":with", ":explanation"]:
-        escaped = escaped.replace(kw, f'<span class="text-peach">{kw}</span>')
-    for d in ["fact", "axiom", "derive", "defterm", "diff", "import", "load-document"]:
+    for kw in [
+        ":origin",
+        ":evidence",
+        ":quotes",
+        ":using",
+        ":bind",
+        ":with",
+        ":replace",
+        ":explanation",
+        ":type",
+        ":types",
+        ":order",
+        ":where",
+        ":of",
+        ":expect",
+        ":absent",
+        ":forall",
+        ":satisfies",
+        ":except",
+    ]:
+        escaped = re.sub(rf"{re.escape(kw)}\b", f'<span class="text-peach">{kw}</span>', escaped)
+    for d in ["fact", "axiom", "derive", "defterm", "deftype", "diff", "import", "load-document", "load-documents"]:
         escaped = re.sub(rf"\(({d})\b", '(<span class="text-mauve">\\1</span>', escaped)
     escaped = re.sub(r'(&quot;[^&]*?&quot;)', r'<span class="text-green">\1</span>', escaped)
     escaped = re.sub(r'(;;.*?)$', r'<span class="text-overlay0 italic">\1</span>', escaped, flags=re.MULTILINE)
@@ -599,7 +621,7 @@ def _highlight_pltg(code: str) -> str:
 
 def _block_def_names(content: str) -> list[str]:
     """Extract definition names from a pltg block source."""
-    return [m.group(2) for m in re.finditer(r'\((fact|axiom|derive|defterm|diff)\s+(\S+)', content)]
+    return [m.group(2) for m in re.finditer(r'\((fact|axiom|derive|defterm|deftype|diff)\s+(\S+)', content)]
 
 
 # ── Build notebook HTML from pgmd blocks ──
@@ -699,6 +721,18 @@ def build_notebook_html(
     taint_result: Any = None,  # TaintResult from taints.py
 ) -> str:
     """Render pgmd blocks into notebook view HTML (goes inside #notebook-container)."""
+    with _build_lock:
+        return _build_notebook_html_locked(blocks, block_outputs, node_index, diagnostics, engine, taint_result)
+
+
+def _build_notebook_html_locked(
+    blocks: list,  # list of PgmdBlock
+    block_outputs: dict,  # {pltg_num: BlockOutput}
+    node_index: dict,  # {name: item_dict}
+    diagnostics: list[dict] | None = None,
+    engine: Any = None,
+    taint_result: Any = None,  # TaintResult from taints.py
+) -> str:
     from parseltongue.core.inspect.notebooks.executor import BlockOutput
 
     global _footnote_counter, _footnote_map, _ref_warnings
@@ -871,8 +905,31 @@ def build_notebook_html(
         nt = len(getattr(engine, "terms", {}) or {})
         na = len(getattr(engine, "axioms", {}) or {})
         nth = len(getattr(engine, "theorems", {}) or {})
-        nd = len(diagnostics or [])
-        health = f'<span class="text-red">{nd} issues</span>' if nd else '<span class="text-green">clean</span>'
+        diag_list = diagnostics or []
+        n_errors = sum(
+            1
+            for d in diag_list
+            if (d.get("severity", "error") if isinstance(d, dict) else getattr(d, "category", "issue"))
+            in ("error", "issue")
+        )
+        n_warnings = sum(
+            1
+            for d in diag_list
+            if (d.get("severity", "") if isinstance(d, dict) else getattr(d, "category", "")) == "warning"
+        )
+        n_info = sum(
+            1
+            for d in diag_list
+            if (d.get("severity", "") if isinstance(d, dict) else getattr(d, "category", "")) in ("info", "dangling")
+        )
+        if n_errors:
+            health = f'<span class="text-red">{n_errors} issues</span>'
+        elif n_warnings:
+            health = f'<span class="text-yellow">{n_warnings} warnings</span>'
+        elif n_info:
+            health = f'<span class="text-overlay0">{n_info} info</span>'
+        else:
+            health = '<span class="text-green">clean</span>'
         sections.append(f'''
 <div class="mt-8 mb-4 p-4 bg-mantle rounded-lg text-sm flex items-center gap-4 flex-wrap border border-surface1">
   <span class="text-mauve font-bold">System</span>

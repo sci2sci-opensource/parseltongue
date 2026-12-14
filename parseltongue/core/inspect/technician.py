@@ -94,6 +94,7 @@ class Technician:
         # loop can't race the background prepare thread into loading the
         # cached index twice simultaneously.
         self._search_mem_lock = threading.Lock()
+        self._screen_lock = threading.Lock()
         self._ops: "OperationsSystem | None" = None  # shared, stateless
         self._session: dict | None = None  # logbook session entry
 
@@ -288,7 +289,7 @@ class Technician:
                 search.refresh(vi)
 
         # Populate search docs + create LiveBench — only on live path
-        if live and result is not None and hasattr(result.system, "engine") and result.system.engine.facts:
+        if live and result is not None and hasattr(result.system, "engine"):
             from .systems.live_bench import LiveBench
 
             self._live[path] = LiveBench(result, frozen)
@@ -482,26 +483,28 @@ class Technician:
         """
         if sample is None or sample[3].last_result is None:
             return
-        t = self._screen_refresh.get(path)
-        if t is not None and t.is_alive():
-            self._screen_refresh_again.add(path)
-            return
+        with self._screen_lock:
+            t = self._screen_refresh.get(path)
+            if t is not None and t.is_alive():
+                self._screen_refresh_again.add(path)
+                return
 
-        def _run():
-            while True:
-                try:
-                    dx = self._load_screen_live(path, sample)
-                    self._register_scopes(path, sample, screen=dx, live=True)
-                except Exception as e:
-                    log.warning("Screen refresh failed for %s: %s", path, e)
-                if path in self._screen_refresh_again:
-                    self._screen_refresh_again.discard(path)
-                    continue
-                break
+            def _run():
+                while True:
+                    try:
+                        dx = self._load_screen_live(path, sample)
+                        self._register_scopes(path, sample, screen=dx, live=True)
+                    except Exception as e:
+                        log.warning("Screen refresh failed for %s: %s", path, e)
+                    with self._screen_lock:
+                        if path in self._screen_refresh_again:
+                            self._screen_refresh_again.discard(path)
+                            continue
+                        break
 
-        th = threading.Thread(target=_run, daemon=True)
-        self._screen_refresh[path] = th
-        th.start()
+            th = threading.Thread(target=_run, daemon=True)
+            self._screen_refresh[path] = th
+            th.start()
 
     @staticmethod
     def _coverage_of(result) -> "list | None":
@@ -768,20 +771,46 @@ class Technician:
                     affected.add(dep)
                     queue.append(dep)
 
-        # Re-probe affected
-        if affected and len(affected) < len(structure.graph) // 2:
-            log.info("Hot-patch re-probe: %d/%d affected", len(affected), len(structure.graph))
-            new_sub = probe(list(affected), engine)
-            merged_graph = dict(structure.graph)
-            merged_graph.update(new_sub.graph)
-            merged_depths = dict(structure.depths)
-            merged_depths.update(new_sub.depths)
-            structure = CoreToConsequenceStructure(
-                layers=new_sub.layers,
-                graph=merged_graph,
-                depths=merged_depths,
-                max_depth=max(merged_depths.values()) if merged_depths else 0,
-            )
+        # Re-probe affected (preserve full layers for unaffected nodes; full re-probe if >= 50%)
+        if affected:
+            if len(affected) < len(structure.graph) // 2:
+                log.info("Hot-patch re-probe: %d/%d affected", len(affected), len(structure.graph))
+                new_sub = probe(list(affected), engine)
+                merged_graph = dict(structure.graph)
+                merged_graph.update(new_sub.graph)
+                merged_depths = dict(structure.depths)
+                merged_depths.update(new_sub.depths)
+                by_depth: dict[int, list] = {}
+                for node in merged_graph.values():
+                    d = merged_depths.get(node.name, 0)
+                    by_depth.setdefault(d, []).append(node)
+                from .probe_core_to_consequence import Consumer, ConsumerInput, Layer
+
+                rebuilt_layers = []
+                for d in sorted(by_depth):
+                    consumers = [
+                        Consumer(
+                            name=nd.name,
+                            kind=nd.kind,
+                            value=nd.value,
+                            uses=[
+                                ConsumerInput(name=inp, source_depth=merged_depths.get(inp, 0))
+                                for inp in nd.inputs
+                                if inp in merged_graph
+                            ],
+                        )
+                        for nd in by_depth[d]
+                    ]
+                    rebuilt_layers.append(Layer(depth=d, consumers=consumers))
+                structure = CoreToConsequenceStructure(
+                    layers=rebuilt_layers,
+                    graph=merged_graph,
+                    depths=merged_depths,
+                    max_depth=max(merged_depths.values()) if merged_depths else 0,
+                )
+            elif loader.last_result is not None:
+                log.info("Hot-patch full re-probe: %d/%d affected", len(affected), len(structure.graph))
+                structure = probe_all(loader.last_result)
 
         # Reconnect atoms
         for name, node in structure.graph.items():
@@ -825,7 +854,7 @@ class Technician:
                 kw = {"verifier": cached_verifier} if cached_verifier else {}
                 loader = technician._new_loader()
                 loader.load_main(path, effects=technician._effects.get(path), name="Technician.bg_reload", **kw)  # type: ignore[arg-type]
-                file_list = file_lists.get(path) or technician.collect_source_files(loader)
+                file_list = technician.collect_source_files(loader) or file_lists.get(path) or []
                 new_hashes, new_tree = technician._source_tree(file_list)
                 bg_result = loader.last_result
                 assert bg_result is not None

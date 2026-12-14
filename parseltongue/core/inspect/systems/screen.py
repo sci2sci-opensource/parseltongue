@@ -43,22 +43,20 @@ class ScreenSearchSystem:
         self._dx = dx
 
         # Group items by category → each category becomes a "document"
+        # Build item lookup by (category_doc, 1-based line_number) simultaneously;
+        # flatten newlines in detail so every ScreenItem occupies exactly 1 line.
         by_cat: dict[str, list[str]] = {}
-        for item in dx._items:
-            kind_str = f"[{item.kind}] " if item.kind else ""
-            detail_str = f": {item.detail}" if item.detail else ""
-            line = f"{item.name} {kind_str}{item.type}{detail_str}"
-            by_cat.setdefault(item.category, []).append(line)
-        for cat, lines in by_cat.items():
-            self._idx.add(cat, "\n".join(lines))
-
-        # Build item lookup by (category_doc, line_number)
         self._item_index: dict[tuple[str, int], "ScreenItem"] = {}
         for item in dx._items:
-            cat = item.category
-            cat_items = [i for i in dx._items if i.category == cat]
-            line_num = cat_items.index(item) + 1
-            self._item_index[(cat, line_num)] = item
+            kind_str = f"[{item.kind}] " if item.kind else ""
+            flat_detail = str(item.detail).replace("\r\n", " ").replace("\n", " ") if item.detail else ""
+            detail_str = f": {flat_detail}" if flat_detail else ""
+            line = f"{item.name} {kind_str}{item.type}{detail_str}"
+            cat_lines = by_cat.setdefault(item.category, [])
+            cat_lines.append(line)
+            self._item_index[(item.category, len(cat_lines))] = item
+        for cat, lines in by_cat.items():
+            self._idx.add(cat, "\n".join(lines))
         item_index = self._item_index
 
         idx = self._idx
@@ -231,9 +229,16 @@ class ScreenSearchSystem:
     def evaluate(self, expr, local_env=None):
         """Evaluate a query — string or s-expression."""
         if isinstance(expr, str):
+            stripped = expr.strip()
+            if not stripped:
+                return {}
+            if not stripped.startswith("("):
+                query = stripped[1:-1] if len(stripped) >= 2 and stripped[0] == stripped[-1] == '"' else stripped
+                results = self._idx.search(query)
+                return {(r["document"], r["line"]): r for r in results}
             from parseltongue.core.lang import PGStringParser
 
-            parsed = PGStringParser.translate(expr)
+            parsed = PGStringParser.translate(stripped)
             if isinstance(parsed, str):
                 results = self._idx.search(parsed)
                 return {(r["document"], r["line"]): r for r in results}
@@ -271,6 +276,7 @@ class ScreenSearchSystem:
 
             tag = Symbol("dx")
             posting: dict = {}
+            per_name_line: dict[str, int] = {}
             for item in forms:
                 if not isinstance(item, (list, tuple)) or len(item) < 2:
                     continue
@@ -279,9 +285,11 @@ class ScreenSearchSystem:
                 name = str(item[1])
                 category = str(item[2]) if len(item) > 2 else ""
                 detail = str(item[5]) if len(item) > 5 else ""
-                posting[(name, 1)] = {
+                line_num = per_name_line.get(name, 0) + 1
+                per_name_line[name] = line_num
+                posting[(name, line_num)] = {
                     "document": name,
-                    "line": 1,
+                    "line": line_num,
                     "column": 1,
                     "context": f"{category}: {detail}" if detail else category,
                     "callers": [],

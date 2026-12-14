@@ -151,10 +151,11 @@ class SearchSystem2:
                 self._pltg_system.engine.env[tag] = tag
 
     def unregister_scope(self, name: str):
-        """Unregister a scope."""
+        """Unregister a scope, preserving shared tags still used by another registered scope."""
         scope = self._scopes.pop(name, None)
         if scope is not None and hasattr(scope, "tag"):
-            self.posting_morphism.unregister(scope.tag)
+            if not any(getattr(other, "tag", None) == scope.tag for other in self._scopes.values()):
+                self.posting_morphism.unregister(scope.tag)
         self._pltg_system.engine.env.pop(Symbol(name), None)
 
     def refresh(self):

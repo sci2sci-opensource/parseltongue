@@ -643,8 +643,31 @@ def _migrate_index_guardrails(directory: Path) -> bool:
         _migrated_dirs.add(directory)
         return False
     existing = path.read_text()
-    suffix = ("" if existing.endswith("\n") else "\n") + "\n".join(missing_lines) + "\n"
-    _atomic_write(path, existing + suffix)
+    block = "\n".join(missing_lines) + "\n"
+    # Insert inside the existing [index] section (before the next [table] header)
+    # so keys are never placed under a trailing unrelated table.
+    lines = existing.splitlines(keepends=True)
+    index_hdr = None
+    insert_at = None
+    for i, ln in enumerate(lines):
+        s = ln.strip()
+        if s == "[index]":
+            index_hdr = i
+        elif index_hdr is not None and s.startswith("[") and s.endswith("]"):
+            insert_at = i
+            break
+    if index_hdr is not None and insert_at is not None:
+        prefix = "".join(lines[:insert_at])
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        updated = prefix + block + "\n" + "".join(lines[insert_at:])
+    elif index_hdr is not None:
+        suffix = ("" if existing.endswith("\n") else "\n") + block
+        updated = existing + suffix
+    else:
+        suffix = ("" if existing.endswith("\n") else "\n") + "\n[index]\n" + block
+        updated = existing + suffix
+    _atomic_write(path, updated)
     _migrated_dirs.add(directory)
     return True
 
@@ -709,6 +732,71 @@ def _append_missing_lines(path: Path, new_content: str) -> bool:
     return True
 
 
+def _append_missing_toml_keys(path: Path, generated: str) -> bool:
+    """Append missing TOML tables/keys from *generated* into *path* without creating duplicate keys."""
+    existing_text = path.read_text()
+    try:
+        existing_data = tomllib.loads(existing_text)
+    except Exception:
+        return _append_missing_lines(path, generated)
+
+    # Parse generated into (section_name, [(key, raw_line), ...])
+    sections: dict[str, list[tuple[str, str]]] = {}
+    current_sec = ""
+    for line in generated.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            current_sec = s[1:-1].strip()
+            sections.setdefault(current_sec, [])
+        elif "=" in s:
+            key = s.split("=", 1)[0].strip()
+            sections.setdefault(current_sec, []).append((key, line))
+
+    missing_by_sec: dict[str, list[str]] = {}
+    for sec, kv_lines in sections.items():
+        existing_sec = existing_data.get(sec, {}) if sec else existing_data
+        if not isinstance(existing_sec, dict):
+            existing_sec = {}
+        for key, raw_line in kv_lines:
+            if key not in existing_sec:
+                missing_by_sec.setdefault(sec, []).append(raw_line)
+
+    if not missing_by_sec:
+        return False
+
+    updated = existing_text
+    for sec, add_lines in missing_by_sec.items():
+        block = "\n".join(add_lines) + "\n"
+        if not sec:
+            updated = block + updated
+            continue
+        lines = updated.splitlines(keepends=True)
+        hdr = f"[{sec}]"
+        sec_idx = None
+        next_idx = None
+        for i, ln in enumerate(lines):
+            st = ln.strip()
+            if st == hdr:
+                sec_idx = i
+            elif sec_idx is not None and st.startswith("[") and st.endswith("]"):
+                next_idx = i
+                break
+        if sec_idx is not None and next_idx is not None:
+            prefix = "".join(lines[:next_idx])
+            if prefix and not prefix.endswith("\n"):
+                prefix += "\n"
+            updated = prefix + block + "\n" + "".join(lines[next_idx:])
+        elif sec_idx is not None:
+            updated = updated + ("" if updated.endswith("\n") else "\n") + block
+        else:
+            updated = updated + ("" if updated.endswith("\n") else "\n") + f"\n{hdr}\n" + block
+
+    _atomic_write(path, updated)
+    return True
+
+
 # Modes: "skip" (don't touch if exists), "force" (overwrite), "append" (add missing)
 InitMode = str  # "skip" | "force" | "append"
 
@@ -756,7 +844,7 @@ def init(
             _atomic_write(toml_path, _toml())
             toml_action = "overwritten"
         elif toml_mode == "append":
-            changed = _append_missing_lines(toml_path, _toml())
+            changed = _append_missing_toml_keys(toml_path, _toml())
             toml_action = "appended" if changed else "unchanged"
         else:
             toml_action = "skipped"
