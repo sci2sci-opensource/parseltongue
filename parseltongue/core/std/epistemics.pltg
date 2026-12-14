@@ -187,10 +187,30 @@
 ;   (collapse (joint-superposed a b) refuted) => hallucinated
 (defterm joint-superposed :origin "bundle values into a single superposed observation")
 
+(axiom joint-superposed-acc-base
+    (= (joint-superposed joint-superposed (superpose ?...acc) ?x)
+       (superpose ?...acc (strict ?x)))
+    :origin "accumulator base: wrap final arg in strict and superpose")
+
+(axiom joint-superposed-acc-step
+    (= (joint-superposed joint-superposed (superpose ?...acc) ?x ?y ?...rest)
+       (joint-superposed joint-superposed (superpose ?...acc (strict ?x)) ?y ?...rest))
+    :origin "accumulator step: wrap next arg in strict and recurse")
+
+(axiom joint-superposed-base
+    (= (joint-superposed ?x)
+       (superpose (strict ?x)))
+    :origin "base: single value wrapped in strict and superposed")
+
 (axiom joint-superposed-rewrite
-    (= (joint-superposed ?x ?...rest)
-       (superpose (strict ?x) (strict ?...rest)))
-    :origin "rewrite: joint-superposed wraps all args in strict and superposes them")
+    (= (joint-superposed ?x ?y)
+       (superpose (strict ?x) (strict ?y)))
+    :origin "rewrite: joint-superposed wraps two args in strict and superposes them")
+
+(axiom joint-superposed-step
+    (= (joint-superposed ?x ?y ?z ?...rest)
+       (joint-superposed joint-superposed (superpose (strict ?x) (strict ?y)) ?z ?...rest))
+    :origin "step: wrap first two args in strict and accumulate remaining args")
 
 
 ; --- Counting: count-hallucinated ---

@@ -51,6 +51,10 @@ class DocQuoteEvidenceVerifier:
 
         results = self._verifier.verify_indexed_quotes(evidence.document, evidence.quotes, caller=caller)
 
+        if not results:
+            log.warning("Evidence for document '%s' has no quotes — not verified", evidence.document)
+            return replace(evidence, verification=results, verified=False)
+
         all_verified = True
         for r in results:
             if r["verified"]:

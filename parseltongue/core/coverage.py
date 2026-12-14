@@ -86,7 +86,7 @@ class QuoteRangeCoverageProvider:
                 by_doc.setdefault(doc, []).append((start, end))
         out: list[Coverage] = []
         for name, doc in sorted(index.documents.items()):
-            total = len(doc.normalized_text)
+            total = len(doc.original_text)
             covered = min(total, sum(e - s + 1 for s, e in _merge_ranges(by_doc.get(name, []))))
             out.append(
                 QuoteRangeCoverage(

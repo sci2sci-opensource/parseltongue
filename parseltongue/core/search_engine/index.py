@@ -523,8 +523,8 @@ class DocumentSearchIndex:
 
         hash_to_snap: dict[str, list[str]] = {}
         for snap_name, sdoc in snap_docs.items():
-            h = hashlib.sha256(sdoc.lines[0].encode() if sdoc.lines else b"").hexdigest()[:16]
-            # Use full text hash via the line content
+            # Use full text hash via line-normalized content so POSIX trailing
+            # newlines / CRLF match verifier documents identically.
             full = "\n".join(sdoc.lines)
             h = hashlib.sha256(full.encode()).hexdigest()[:16]
             hash_to_snap.setdefault(h, []).append(snap_name)
@@ -532,7 +532,8 @@ class DocumentSearchIndex:
         # Verifier name → file-indexed name(s)
         vname_to_snap: dict[str, list[str]] = {}
         for vname, vdoc in vdocs.items():
-            h = hashlib.sha256(vdoc.original_text.encode()).hexdigest()[:16]
+            vfull = "\n".join(vdoc.original_text.splitlines())
+            h = hashlib.sha256(vfull.encode()).hexdigest()[:16]
             vname_to_snap[vname] = hash_to_snap.get(h, [vname])
 
         # Group ranges by doc

@@ -69,9 +69,19 @@ def _normalize_case(
                 )
             )
         processed = text.lower()
+        if len(processed) == len(text):
+            position_map = list(range(len(text)))
+        else:
+            chars: list[str] = []
+            position_map = []
+            for orig_idx, ch in enumerate(text):
+                low = ch.lower()
+                chars.append(low)
+                position_map.extend([orig_idx] * len(low))
+            processed = "".join(chars)
     else:
         processed = text
-    position_map = list(range(len(text)))
+        position_map = list(range(len(text)))
     return processed, position_map, transformations
 
 

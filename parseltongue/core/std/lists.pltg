@@ -83,7 +83,7 @@
 ; Example:
 ;   (derive merged (concat a b c) :using (uq-concat a b c))
 (import (quote unquote))
-(defterm uq-concat (quote (concat unquote concat-base concat-two concat-step))
+(defterm uq-concat (quote (concat unquote.unquote concat-base concat-two concat-step))
     :origin "concat + unquote bundle — include in :using for variadic list concatenation")
 
 ; --- filter: conditional list builder with name-value pairs ---

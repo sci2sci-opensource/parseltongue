@@ -291,10 +291,14 @@ class IndexedDocument:
         text_len = len(text)
         results = []
 
+        end_is_word = bool(normalized_quote) and (normalized_quote[-1].isalnum() or normalized_quote[-1] == "_")
         for pos in candidates:
-            if pos + quote_len <= text_len:
-                if text[pos : pos + quote_len] == normalized_quote:
-                    results.append((pos, pos + quote_len - 1))
+            end_pos = pos + quote_len
+            if end_pos <= text_len:
+                if text[pos:end_pos] == normalized_quote and (
+                    not end_is_word or end_pos == text_len or not (text[end_pos].isalnum() or text[end_pos] == "_")
+                ):
+                    results.append((pos, end_pos - 1))
 
         return results
 
@@ -312,6 +316,10 @@ class IndexedDocument:
         offset = 0
         ctext, to_norm = self._collapsed()
         clen = len(collapsed_quote)
+        text = self.normalized_text
+        text_len = len(text)
+        start_is_word = collapsed_quote[0].isalnum() or collapsed_quote[0] == "_"
+        end_is_word = collapsed_quote[-1].isalnum() or collapsed_quote[-1] == "_"
 
         while offset <= len(ctext) - clen:
             idx = ctext.find(collapsed_quote, offset)
@@ -319,7 +327,14 @@ class IndexedDocument:
                 break
             start = to_norm[idx]
             end = to_norm[idx + clen - 1]
-            results.append((start, end))
+            left_ok = not start_is_word or start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
+            right_ok = (
+                not end_is_word
+                or end + 1 == text_len
+                or not (text[end + 1].isalnum() or text[end + 1] == "_")
+            )
+            if left_ok and right_ok:
+                results.append((start, end))
             offset = idx + 1
 
         return results
@@ -462,30 +477,35 @@ class DocumentIndex:
             self.add(name, new_text)
             return 0
 
-        # Extract quote text from old normalized content
+        # Extract quote text from old original content (quote_ranges store original offsets)
         affected = [(i, r) for i, r in enumerate(self._quote_ranges) if r[0] == name]
         if not affected:
             self.add(name, new_text)
             return 0
 
+        from .normalizer import normalize_with_mapping
+
         old_quotes = []
         for idx, (doc, start, end, caller) in affected:
-            quote_text = old_doc.normalized_text[start : end + 1]
-            old_quotes.append((idx, quote_text, caller))
+            raw_quote = old_doc.original_text[start : end + 1]
+            norm_quote, _, _ = normalize_with_mapping(raw_quote, self.config)
+            old_quotes.append((idx, norm_quote, caller))
 
         # Re-index with new content
         self.add(name, new_text)
         new_doc = self.documents[name]
 
-        # Re-find quotes at new positions
+        # Re-find quotes at new positions and map back to original coordinates
         lost = 0
         for idx, quote_text, caller in old_quotes:
             new_start, new_end, strategy = new_doc.find(quote_text)
-            if new_start == -1:
+            if new_start == -1 or not new_doc.position_map:
                 lost += 1
                 self._quote_ranges[idx] = (name, -1, -1, caller)
             else:
-                self._quote_ranges[idx] = (name, new_start, new_end, caller)
+                orig_start = new_doc.position_map[new_start]
+                orig_end = new_doc.position_map[min(new_end, len(new_doc.position_map) - 1)]
+                self._quote_ranges[idx] = (name, orig_start, orig_end, caller)
 
         # Clean up unfound quotes
         if lost:

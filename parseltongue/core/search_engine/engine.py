@@ -146,6 +146,8 @@ class QueryEngine:
             return {}
 
         def _and(*args: str | Posting | Sentence) -> Posting:
+            if not args:
+                return {}
             sets = [_as_posting(a) for a in args]
             result = sets[0]
             for s in sets[1:]:
@@ -153,6 +155,8 @@ class QueryEngine:
             return result
 
         def _or(*args: str | Posting | Sentence) -> Posting:
+            if not args:
+                return {}
             sets = [_as_posting(a) for a in args]
             result = dict(sets[0])
             for s in sets[1:]:
@@ -161,6 +165,8 @@ class QueryEngine:
             return result
 
         def _not(*args: str | Posting | Sentence) -> Posting:
+            if not args:
+                return {}
             resolved = [_as_posting(a) for a in args]
             base = resolved[0]
             for a in resolved[1:]:
@@ -171,14 +177,22 @@ class QueryEngine:
             import fnmatch
 
             if isinstance(source, dict):
-                return (doc_name, 0) in source
+                return any(k[0] == doc_name for k in source)
             if isinstance(source, list):
-                return (doc_name, 0) in _as_posting(source)
+                resolved = _as_posting(source)
+                return any(k[0] == doc_name for k in resolved)
             d, p = str(doc_name), str(source)
             if "*" in p or "?" in p:
                 return fnmatch.fnmatch(d, p) or fnmatch.fnmatch(d, "*/" + p)
             # Auto-glob: wrap with * so "atoms.py" matches "parseltongue/core/atoms.py"
             return fnmatch.fnmatch(d, f"*{p}*")
+
+        def _doc_predicate(source: str | Posting | Sentence):
+            if isinstance(source, (dict, list)):
+                resolved = source if isinstance(source, dict) else _as_posting(source)
+                allowed_docs = {k[0] for k in resolved}
+                return lambda d: d in allowed_docs
+            return lambda d: _match_doc(d, source)
 
         def _filter_docs(posting: Posting, pred) -> Posting:
             """Keep postings whose document satisfies ``pred``.
@@ -200,39 +214,24 @@ class QueryEngine:
             return out
 
         def _in(source: str | Posting | Sentence, query: str | Posting | Sentence | None = None) -> Posting:
-            def pred(d):
-                return _match_doc(d, source)
-
-            if query is None:
-                return eng._search_index.match_docs(pred)
-            posting = _as_posting(query)
-            filtered = _filter_docs(posting, pred)
-            if filtered or not posting:
-                return filtered
-            # Global search found results but none in the target docs.
-            # Fall back: search within matching docs directly via corpus.
-            if isinstance(query, str):
-                from .strategy import _make_posting
-
-                snap = eng._search_index._snap
-                for doc_name, sdoc in snap.documents.items():
-                    if not pred(doc_name):
-                        continue
-                    for line_num, line in enumerate(sdoc.lines, 1):
-                        if query.lower() in line.lower():
-                            filtered[(doc_name, line_num)] = _make_posting(doc_name, line_num, sdoc.lines)
-            return filtered
-
-        def _not_in(source: str | Posting | Sentence, query: str | Posting | Sentence | None = None) -> Posting:
-            def pred(d):
-                return not _match_doc(d, source)
+            pred = _doc_predicate(source)
 
             if query is None:
                 return eng._search_index.match_docs(pred)
             posting = _as_posting(query)
             return _filter_docs(posting, pred)
 
+        def _not_in(source: str | Posting | Sentence, query: str | Posting | Sentence | None = None) -> Posting:
+            pred = _doc_predicate(source)
+
+            if query is None:
+                return eng._search_index.match_docs(lambda d: not pred(d))
+            posting = _as_posting(query)
+            return _filter_docs(posting, lambda d: not pred(d))
+
         def _count(*args: str | Posting | Sentence) -> int:
+            if not args:
+                return 0
             v = _resolve(args[0])
             if isinstance(v, list):
                 return len(v)

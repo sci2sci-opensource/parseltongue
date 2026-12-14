@@ -42,7 +42,11 @@
 (verify-manual (quote epistemics.count-hallucinated-base) "V")
 (verify-manual (quote epistemics.count-hallucinated-step) "V")
 (verify-manual (quote epistemics.joint-superposed) "V")
+(verify-manual (quote epistemics.joint-superposed-base) "V")
 (verify-manual (quote epistemics.joint-superposed-rewrite) "V")
+(verify-manual (quote epistemics.joint-superposed-step) "V")
+(verify-manual (quote epistemics.joint-superposed-acc-base) "V")
+(verify-manual (quote epistemics.joint-superposed-acc-step) "V")
 
 ; --- unquote.pltg ---
 (verify-manual (quote unquote.unquote) "V")
