@@ -135,12 +135,13 @@ class DslLoader:
 
     def load_source(self, source: str) -> Silence:
         """Parse source text and execute every directive in it."""
-        result = PGStringParser.translate(source)
-        if isinstance(result, (list, tuple)) and result and isinstance(result[0], (list, tuple)):
-            for expr in result:
+        from .grammar import read_tokens, tokenize
+
+        tokens = tokenize(source)
+        while tokens:
+            expr = read_tokens(tokens)
+            if isinstance(expr, (list, tuple)) and expr:
                 self.execute_directive(expr)
-        elif isinstance(result, (list, tuple)) and result:
-            self.execute_directive(result)
         return SILENCE
 
     def parse_evidence(self, expr) -> "str | Evidence":
@@ -672,6 +673,12 @@ class DslLoader:
             rank = t.order.index(member) if t.order is not None else None
             value = EnumMember(member, t.name, rank)
             if member in engine.facts:
+                existing_val = engine.facts[member].wff
+                if not (isinstance(existing_val, EnumMember) and existing_val.enum == t.name) and not engine.overridable:
+                    raise ValueError(
+                        f"Fact '{member}' already exists; cannot bind enum member of '{t.name}' "
+                        f"(set overridable=True to override)"
+                    )
                 engine.facts[member] = replace(engine.facts[member], wff=value)
                 engine.env[Symbol(member)] = value
             elif member in engine.terms:

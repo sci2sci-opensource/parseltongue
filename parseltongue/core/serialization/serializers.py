@@ -72,6 +72,12 @@ def serialize_evidence(ev: Evidence) -> dict:
         d["type"] = ev.type
         d["satisfies"] = claim.satisfies if isinstance(claim, QueryClaim) else None
         d["excludes"] = list(ev.source.excludes) if isinstance(ev.source, CorpusSource) else []
+        if ev.type == EVIDENCE_TYPE_CORPUS_QUERY and ev.claims:
+            d["claims"] = [
+                {"query": c.query, "polarity": c.polarity, "satisfies": c.satisfies}
+                for c in ev.claims
+                if isinstance(c, QueryClaim)
+            ]
     return d
 
 
@@ -79,12 +85,24 @@ def deserialize_evidence(d: dict) -> Evidence:
     ev_type = d.get("type", EVIDENCE_TYPE_DOC_QUOTE)
     if ev_type == EVIDENCE_TYPE_CORPUS_QUERY:
         satisfies = d.get("satisfies") or None
-        return Evidence(
-            source=CorpusSource(pattern=d["document"], excludes=tuple(d.get("excludes", []))),
-            claims=tuple(
+        raw_claims = d.get("claims")
+        if raw_claims:
+            claims = tuple(
+                QueryClaim(
+                    query=str(c["query"]),
+                    polarity=str(c.get("polarity", "forall" if c.get("satisfies") else "absent")),
+                    satisfies=c.get("satisfies") or None,
+                )
+                for c in raw_claims
+            )
+        else:
+            claims = tuple(
                 QueryClaim(query=str(q), polarity="forall" if satisfies else "absent", satisfies=satisfies)
                 for q in d.get("quotes", [])
-            ),
+            )
+        return Evidence(
+            source=CorpusSource(pattern=d["document"], excludes=tuple(d.get("excludes", []))),
+            claims=claims,
             explanation=d.get("explanation", ""),
             verification=d.get("verification", []),
             verified=d.get("verified", False),

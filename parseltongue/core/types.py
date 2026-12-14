@@ -309,13 +309,21 @@ def type_of_value(value: object) -> Type:
 
 
 def _keyword_list(value: object) -> bool:
-    """A record value: an even-length list alternating :keywords and values."""
+    """A record value: an even-length list alternating distinct valid :keywords and values."""
     if not isinstance(value, (list, tuple)) or not value or len(value) % 2:
         return False
-    return all(
-        isinstance(value[i], str) and not isinstance(value[i], Symbol) and str(value[i]).startswith(":")
-        for i in range(0, len(value), 2)
-    )
+    seen: set[str] = set()
+    for i in range(0, len(value), 2):
+        k = value[i]
+        if not (isinstance(k, str) and not isinstance(k, Symbol) and k.startswith(":")):
+            return False
+        name = k[1:]
+        if not name or not (name[0].isalpha() or name[0] == "_") or any(ch.isspace() for ch in name):
+            return False
+        if name in seen:
+            return False
+        seen.add(name)
+    return True
 
 
 # ============================================================
@@ -323,7 +331,7 @@ def _keyword_list(value: object) -> bool:
 # ============================================================
 
 
-def parse_type(expr: object, types: "dict[str, Type]") -> "Type | str":
+def parse_type(expr: object, types: "dict[str, Type]", *, _allow_rest: bool = False) -> "Type | str":
     """A type expression as a ``Type``, or the reason it is not one."""
     if isinstance(expr, Symbol):
         s = str(expr)
@@ -344,6 +352,30 @@ def parse_type(expr: object, types: "dict[str, Type]") -> "Type | str":
         return record(fields)
     if isinstance(expr, (list, tuple)) and expr and isinstance(expr[0], Symbol):
         head = str(expr[0])
+        if head == FN_C:
+            raw_args = expr[1:]
+            if not raw_args:
+                return f"({head} …) is not a type constructor (List, ->, union)"
+            parsed = [
+                parse_type(a, types, _allow_rest=(i == len(raw_args) - 2))
+                for i, a in enumerate(raw_args)
+            ]
+            for p in parsed:
+                if isinstance(p, str):
+                    return p
+            args = tuple(p for p in parsed if isinstance(p, Type))
+            if any(a.name == REST_C for a in args[:-2]) or args[-1].name == REST_C:
+                return "(Rest T) is only the last parameter of a function type"
+            return fn(args[:-1], args[-1])
+        if head == REST_C:
+            if not _allow_rest:
+                return "(Rest T) is only valid as the last parameter of a function type (-> …)"
+            if len(expr) != 2:
+                return "(Rest T) expects a single element type"
+            inner = parse_type(expr[1], types)
+            if isinstance(inner, str):
+                return inner
+            return Type(REST_C, args=(inner,))
         parsed = [parse_type(a, types) for a in expr[1:]]
         for p in parsed:
             if isinstance(p, str):
@@ -351,12 +383,6 @@ def parse_type(expr: object, types: "dict[str, Type]") -> "Type | str":
         args = tuple(p for p in parsed if isinstance(p, Type))
         if head == LIST_C and len(args) == 1:
             return list_of(args[0])
-        if head == FN_C and len(args) >= 1:
-            if any(a.name == REST_C for a in args[:-2]) or args[-1].name == REST_C:
-                return "(Rest T) is only the last parameter of a function type"
-            return fn(args[:-1], args[-1])
-        if head == REST_C and len(args) == 1:
-            return Type(REST_C, args=args)
         if head == UNION_C and len(args) >= 2:
             return union(*args)
         return f"({head} …) is not a type constructor (List, ->, union)"
@@ -838,12 +864,21 @@ class TypeState:
                 del pending[name]
                 progressed = True
             if not progressed:
-                raise ValueError(f"types derive from types that are not serialized: {', '.join(sorted(pending))}")
+                # A base type was retracted before serialization — restore remaining types with base=ANY
+                for name, d in list(pending.items()):
+                    state.types[name] = Type(
+                        name,
+                        base=ANY,
+                        members=tuple(d["members"]) if d.get("members") is not None else None,
+                        order=tuple(d["order"]) if d.get("order") is not None else None,
+                        where=deserialize_sexp(d["where"]) if d.get("where") is not None else None,
+                    )
+                    del pending[name]
 
         def typ(raw: object) -> Type:
             t = parse_type(deserialize_sexp(raw), state.types)
             if isinstance(t, str):
-                raise ValueError(t)
+                return ANY
             return t
 
         state.nodes = {n: NodeType(typ(t), bool(declared)) for n, (t, declared) in data.get("nodes", {}).items()}

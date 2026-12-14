@@ -110,8 +110,11 @@ def tokenize(source: str, *, track_lines: bool = False) -> list[str] | tuple[lis
                 current = []
             continue
         if char == '"':
-            if not current:
-                current_start_line = line_no
+            if current:
+                tokens.append("".join(current))
+                token_lines.append(current_start_line)
+                current = []
+            current_start_line = line_no
             in_string = True
             current.append(char)
         elif char in "()":
@@ -130,6 +133,8 @@ def tokenize(source: str, *, track_lines: bool = False) -> list[str] | tuple[lis
             if not current:
                 current_start_line = line_no
             current.append(char)
+    if in_string:
+        raise SyntaxError(f"Unterminated string literal at line {current_start_line}")
     if current:
         tokens.append("".join(current))
         token_lines.append(current_start_line)
@@ -197,16 +202,19 @@ def atom(token: str):
         return int(token)
     except ValueError:
         pass
-    try:
-        return float(token)
-    except ValueError:
-        pass
+    if token.lower() not in ("inf", "+inf", "-inf", "infinity", "+infinity", "-infinity", "nan", "+nan", "-nan"):
+        try:
+            return float(token)
+        except ValueError:
+            pass
     if token == "true":
         return True
     if token == "false":
         return False
     if token.startswith('"') and token.endswith('"'):
-        return _unescape(token[1:-1])
+        if len(token) >= 2:
+            return _unescape(token[1:-1])
+        raise SyntaxError("Unterminated string literal")
     if token.startswith(":"):
         return token
     return Symbol(token)
@@ -244,7 +252,10 @@ def _decode_sexp(source: str) -> WFF:
     tokens = tokenize(source)
     if not tokens:
         return SILENCE
-    return read_tokens(tokens)
+    expr = read_tokens(tokens)
+    if tokens:
+        raise SyntaxError(f"Unexpected trailing token: {tokens[0]!r}")
+    return expr
 
 
 _pg = StringGrammar(encode=to_sexp, decode=_decode_sexp)

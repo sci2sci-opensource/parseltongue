@@ -108,11 +108,21 @@ def _clause_to_sexp(clause: Clause) -> Sentence:
     """
     if isinstance(clause, Evidence):
         base: list = [Symbol("evidence"), clause.document, list(clause.quotes), clause.verified]
-        if clause.type != EVIDENCE_TYPE_DOC_QUOTE:
+        has_meta = bool(clause.explanation or clause.verify_manual or clause.signature is not None or clause.verification)
+        if clause.type != EVIDENCE_TYPE_DOC_QUOTE or has_meta:
             claim = clause.claims[0] if clause.claims else None
             satisfies = claim.satisfies or "" if isinstance(claim, QueryClaim) else ""
             excludes = list(clause.source.excludes) if isinstance(clause.source, CorpusSource) else []
             base += [clause.type, satisfies, excludes]
+            if has_meta:
+                base.append(
+                    {
+                        "explanation": clause.explanation,
+                        "verify_manual": clause.verify_manual,
+                        "signature": clause.signature,
+                        "verification": list(clause.verification),
+                    }
+                )
         return base
     if isinstance(clause, Theorem):
         return [Symbol("theorem"), clause.name, clause.wff, list(clause.derivation), _origin_to_sexp(clause.origin)]
@@ -139,8 +149,15 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
         return _sexp_to_clause(s) if isinstance(s, list) else s
 
     if head == "evidence":
+        if len(sentence) < 3:
+            return sentence
         verified = bool(sentence[3]) if len(sentence) > 3 else False
         ev_type = str(sentence[4]) if len(sentence) > 4 else EVIDENCE_TYPE_DOC_QUOTE
+        meta = sentence[7] if len(sentence) > 7 and isinstance(sentence[7], dict) else {}
+        explanation = str(meta.get("explanation", ""))
+        verify_manual = bool(meta.get("verify_manual", False))
+        signature = meta.get("signature", None)
+        verification = list(meta.get("verification", []))
         if ev_type == EVIDENCE_TYPE_CORPUS_QUERY:
             satisfies_s = str(sentence[5]) if len(sentence) > 5 and sentence[5] != "" else None
             excludes = tuple(str(e) for e in sentence[6]) if len(sentence) > 6 else ()  # type: ignore[union-attr]
@@ -154,7 +171,11 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
                     )
                     for q in sentence[2]  # type: ignore[union-attr]
                 ),
+                explanation=explanation,
+                verification=verification,
                 verified=verified,
+                verify_manual=verify_manual,
+                signature=signature,
                 type=ev_type,
             )
         # Third-party types round-trip generically — claims as display
@@ -162,10 +183,16 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
         return Evidence(
             document=str(sentence[1]),
             quotes=list(str(q) for q in sentence[2]),  # type: ignore[union-attr]
+            explanation=explanation,
+            verification=verification,
             verified=verified,
+            verify_manual=verify_manual,
+            signature=signature,
             type=ev_type,
         )
     if head == "theorem":
+        if len(sentence) < 5:
+            return sentence
         return Theorem(
             name=str(sentence[1]),
             wff=sentence[2],  # type: ignore[arg-type]
@@ -173,12 +200,16 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
             origin=_inv(sentence[4]),  # type: ignore[arg-type]
         )
     if head == "defterm":
+        if len(sentence) < 4:
+            return sentence
         return Term(
             name=str(sentence[1]),
             definition=sentence[2],  # type: ignore[arg-type]
             origin=_inv(sentence[3]),  # type: ignore[arg-type]
         )
     if head == "fact":
+        if len(sentence) < 4:
+            return sentence
         from .engine import Fact
 
         return Fact(
@@ -187,6 +218,8 @@ def _sexp_to_clause(sentence: Sentence) -> "Clause | Sentence":
             origin=_inv(sentence[3]),  # type: ignore[arg-type]
         )
     if head == "axiom":
+        if len(sentence) < 4:
+            return sentence
         return Axiom(
             name=str(sentence[1]),
             wff=sentence[2],  # type: ignore[arg-type]

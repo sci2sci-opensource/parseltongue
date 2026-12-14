@@ -69,4 +69,4 @@
 (derive predicates-module-exists (= true true) :using (all member))
 (derive export-predicates-module-exists
     (util.export predicates-module-exists)
-    :using (util.export predicates-module-exists))
+    :using (util.export util.export-base predicates-module-exists))
