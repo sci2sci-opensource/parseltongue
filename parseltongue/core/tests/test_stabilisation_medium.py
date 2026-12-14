@@ -105,7 +105,11 @@ class TestBatch6MediumFixes(unittest.TestCase):
         self.assertEqual(body, hr_doc)
 
     def test_m30a_bm25_name_stem_boost_applies_to_content_candidates(self):
-        """M-30a: bm25_score must still apply filename-stem boost when doc already matched content via synonym."""
+        """M-30a: a file whose name is a synonym of the query outranks the same content under another name.
+
+        The name hit is recorded for a candidate the content already matched (ranking.bm25_score).
+        The content index answers for the whole synonym group, so the content loop records the same
+        hit as well: this guards the boost, it cannot tell the two loops apart."""
         idx = DocumentIndex()
         idx.add("error.py", "def handle():\n    raise exception\n")
         idx.add("other.py", "def handle():\n    raise exception\n")

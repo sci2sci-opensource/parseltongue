@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from parseltongue.core.atoms import Evidence, Symbol, Theorem
 from parseltongue.core.inspect.bench import Bench
@@ -20,7 +21,8 @@ from parseltongue.core.inspect.probe_core_to_consequence import probe_all
 from parseltongue.core.inspect.store import SearchStore, Store
 from parseltongue.core.inspect.systems.hologram import HologramSystem
 from parseltongue.core.inspect.systems.operations_v2 import OpsView
-from parseltongue.core.notebooks.companion_integrity import check_integrity
+from parseltongue.core.notebooks.companion_integrity import build_chain, check_integrity, format_block
+from parseltongue.core.notebooks.pgmd import parse_pgmd
 from parseltongue.core import System, load_source
 
 
@@ -62,7 +64,16 @@ class TestInspectNotebooksAndViz(unittest.TestCase):
         html_nb = render_notebook(
             "MyTitle",
             "<p>Cost $$100, $form_type, $title, $data_json</p>",
-            [{"id": "a", "kind": "fact", "value": "</script><img onerror=1>", "depth": 0, "inputs": [], "evidence": []}],
+            [
+                {
+                    "id": "a",
+                    "kind": "fact",
+                    "value": "</script><img onerror=1>",
+                    "depth": 0,
+                    "inputs": [],
+                    "evidence": [],
+                }
+            ],
             {"layers": [], "edges": []},
         )
         self.assertIn("<p>Cost $$100, $form_type, $title, $data_json</p>", html_nb)
@@ -113,9 +124,7 @@ class TestInspectNotebooksAndViz(unittest.TestCase):
         )
         res = lazy_load_pltg(str(pltg))
         struct = probe_all(res)
-        html = VizRenderer(structure=struct).render_form(
-            [Symbol("ln"), "top", "theorem", "true", 2, ["mid"]]
-        )
+        html = VizRenderer(structure=struct).render_form([Symbol("ln"), "top", "theorem", "true", 2, ["mid"]])
         # Extract TAINT_DATA JSON from rendered HTML
         import json, re
 
@@ -140,9 +149,7 @@ class TestInspectNotebooksAndViz(unittest.TestCase):
     def test_bench_dissect_view_does_not_crash(self):
         """H-24a: Bench.dissect().view() must build valid Layer objects."""
         pltg = Path(self.tmpdir) / "d.pltg"
-        pltg.write_text(
-            '(fact a 10 :origin "o")\n(fact b 20 :origin "o")\n(diff d1 :replace a :with b)\n'
-        )
+        pltg.write_text('(fact a 10 :origin "o")\n(fact b 20 :origin "o")\n(diff d1 :replace a :with b)\n')
         bench = Bench(bench_dir=Path(self.tmpdir) / "bcache")
         bench.prepare(str(pltg))
         holo = bench.dissect("d1", str(pltg))
@@ -165,9 +172,7 @@ class TestInspectNotebooksAndViz(unittest.TestCase):
 
     def test_ascii_perspective_skips_perspective_slot_on_fmt_forms(self):
         """H-24d: AsciiPerspective skips form[1] perspective name on ln-fmt and doesn't crash on depth>0."""
-        out = AsciiPerspective().render_form(
-            [Symbol("ln-fmt"), "ascii", "my-fact", "fact", "42", 1, ["dep1"]]
-        )
+        out = AsciiPerspective().render_form([Symbol("ln-fmt"), "ascii", "my-fact", "fact", "42", 1, ["dep1"]])
         rendered = str(out)
         self.assertIn("my-fact", rendered)
         self.assertIn("dep1", rendered)
@@ -176,18 +181,86 @@ class TestInspectNotebooksAndViz(unittest.TestCase):
     def test_companion_integrity_rejects_tampered_headers_and_duplicates(self):
         """H-25: companion_integrity checks stored hash, rejects stray code, and rejects duplicate blocks."""
         pgmd = '```scheme\n;; pltg\n(fact a 1 :origin "x")\n```\n'
-        # Forged duplicate block 0 prepended with bogus hash
-        comp_dup = (
-            ";; @@block 0 " + "0" * 64 + "\n(fact evil 999 :origin \"x\")\n;; @@end 0\n"
-            ";; @@block 0 " + "0" * 64 + "\n;; pltg\n(fact a 1 :origin \"x\")\n;; @@end 0\n"
-        )
-        res_dup = check_integrity(pgmd, comp_dup)
-        self.assertFalse(res_dup.is_clean)
+        content = next(b.content for b in parse_pgmd(pgmd) if b.kind == "pltg")
+        chain = build_chain(pgmd)
+        genuine = format_block(0, content, chain[0])
+        # The companion as the notebook writes it is clean: what follows tampers with a valid block
+        self.assertTrue(check_integrity(pgmd, genuine).is_clean)
 
-        # Single block with tampered stored hash header
-        comp_bad_hdr = ";; @@block 0 " + "f" * 64 + "\n;; pltg\n(fact a 1 :origin \"x\")\n;; @@end 0\n"
-        res_hdr = check_integrity(pgmd, comp_bad_hdr)
-        self.assertFalse(res_hdr.is_clean)
+        # Genuine content under a tampered stored hash header
+        self.assertFalse(check_integrity(pgmd, genuine.replace(chain[0], "f" * 64)).is_clean)
+
+        # The genuine block twice
+        self.assertFalse(check_integrity(pgmd, genuine + "\n" + genuine).is_clean)
+
+        # A forged block 0 prepended to the genuine one
+        forged = format_block(0, '(fact evil 999 :origin "x")\n', "0" * 64)
+        self.assertFalse(check_integrity(pgmd, forged + "\n" + genuine).is_clean)
+
+
+class TestHotPatchPartialReprobe(unittest.TestCase):
+    """An edit to a small module of a larger project takes the partial re-probe
+    (fewer than half the nodes affected): the structure it leaves is the one a
+    full probe of the same load builds, unaffected layers included."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="pg_stab_hotpatch_")
+        # Background reloads would replace the hot-patched sample with a fresh load
+        self._bg = patch("parseltongue.core.inspect.technician.Technician._background_reload")
+        self._bg.start()
+
+    def tearDown(self):
+        self._bg.stop()
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _project(self, small: str) -> str:
+        root = Path(self.tmpdir)
+        (root / "small.pltg").write_text(small)
+        big = [f'(fact b{i} {i} :origin "o")' for i in range(20)]
+        big += [f"(derive bd{i} (> b{i} -1) :using (b{i}))" for i in range(20)]
+        (root / "big.pltg").write_text("\n".join(big) + "\n")
+        main = root / "main.pltg"
+        main.write_text("(import (quote small))\n(import (quote big))\n")
+        return str(main.resolve())
+
+    @staticmethod
+    def _layout(structure):
+        layers = {layer.depth: sorted(c.name for c in layer.consumers) for layer in structure.layers}
+        return layers, set(structure.graph), dict(structure.depths)
+
+    def test_an_edit_to_one_small_module_is_laid_out_as_a_full_probe(self):
+        main = self._project('(fact s1 1 :origin "o")\n(fact s2 2 :origin "o")\n(derive sd (> s1 0) :using (s1))\n')
+        bench = Bench(bench_dir=Path(self.tmpdir) / "bcache")
+        bench.prepare(main)
+
+        # s1 changes, s2 is removed, s3 is new
+        (Path(self.tmpdir) / "small.pltg").write_text(
+            '(fact s1 5 :origin "o")\n(derive sd (> s1 0) :using (s1))\n(fact s3 3 :origin "o")\n'
+        )
+        with self.assertLogs("parseltongue.technician", level="INFO") as logs:
+            bench.prepare(main)
+        self.assertTrue(any("Hot-patch re-probe" in m for m in logs.output), "the partial path did not run")
+
+        _, _, structure, loader = bench._mem[main]
+        self.assertEqual(self._layout(structure), self._layout(probe_all(loader.last_result)))
+        names = set(structure.graph)
+        self.assertIn("small.s3", names)
+        self.assertNotIn("small.s2", names)
+        self.assertIn("big.bd0", names)
+
+    def test_an_edit_to_a_single_file_project_reprobes_its_names_as_they_are_now(self):
+        """The full re-probe (one file: every name affected) probes the load's roots,
+        which follow the edit: the added name is there, the removed one is not."""
+        main = Path(self.tmpdir) / "only.pltg"
+        main.write_text('(fact a 1 :origin "o")\n(fact gone 2 :origin "o")\n')
+        bench = Bench(bench_dir=Path(self.tmpdir) / "bcache")
+        bench.prepare(str(main.resolve()))
+
+        main.write_text('(fact a 1 :origin "o")\n(fact added 3 :origin "o")\n')
+        bench.prepare(str(main.resolve()))
+        names = set(bench._mem[str(main.resolve())][2].graph)
+        self.assertIn("added", names)
+        self.assertNotIn("gone", names)
 
 
 if __name__ == "__main__":

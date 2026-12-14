@@ -229,6 +229,12 @@ class Theorem:
     wff: WFF
     derivation: list = field(default_factory=list)
     origin: "str | Evidence" = "derived"
+    # The names its rewrite rules come from, as derive scoped them: its :using
+    # with the rules each listed axiom declares, never what its formula merely
+    # names (those are in ``derivation`` as sources). None: a theorem not made
+    # by derive, whose rules come from its derivation. Not part of equality: a
+    # theorem is the same declaration however its scope was recorded.
+    rules_from: "list | None" = field(default=None, compare=False)
 
     def __str__(self):
         # TODO: __str__ couples atoms to grammar — rethink display layer

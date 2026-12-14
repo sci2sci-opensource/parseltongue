@@ -14,7 +14,7 @@ fix for grammar returning tuples. Should instantiate lang-level rewriters
 import logging
 from collections import deque
 from dataclasses import replace
-from typing import Callable, TypeVar
+from typing import Any, Callable, TypeVar
 
 from ..atoms import SILENCE, WFF, Evidence, Silence, Symbol
 from ..dsl_loader import DslLoader
@@ -630,6 +630,7 @@ class Engine(EngineProtocol):
                     assert isinstance(
                         bindings_expr, (list, tuple)
                     ), f"let bindings must be a list, got {type(bindings_expr)}"
+                    let_bindings: list[Any]  # (name value) pairs, flat or nested
                     if bindings_expr and isinstance(bindings_expr[0], Symbol) and len(bindings_expr) % 2 == 0:
                         let_bindings = [
                             (bindings_expr[i], bindings_expr[i + 1]) for i in range(0, len(bindings_expr), 2)
@@ -1048,7 +1049,7 @@ class Engine(EngineProtocol):
                 # Stack empty — we're done
                 if tracing and tracer_stack:
                     log.info("trace: _eval returning with %d stale tracer_stack entries", len(tracer_stack))
-                return result  # type: ignore[return-value]
+                return result
 
     # Single-slot for tail-call signaling (avoids tuple allocation)
     _tc_expr: StackSentence = None
@@ -1494,7 +1495,7 @@ class Engine(EngineProtocol):
         else:
             origin = "derived"
 
-        thm = Theorem(name=name, wff=wff, derivation=using, origin=origin)
+        thm = Theorem(name=name, wff=wff, derivation=using, origin=origin, rules_from=list(rules_from))
         self.theorems[name] = thm
         self._rules_version = getattr(self, "_rules_version", 0) + 1
         return thm
@@ -1624,9 +1625,7 @@ class Engine(EngineProtocol):
 
         affected = self._dependents(replace, exclude_diff=name)
         saved_terms = {
-            Symbol(dn): self.env.pop(Symbol(dn))
-            for dn, dk in affected
-            if dk == "term" and Symbol(dn) in self.env
+            Symbol(dn): self.env.pop(Symbol(dn)) for dn, dk in affected if dk == "term" and Symbol(dn) in self.env
         }
 
         divergences: dict[str, list] = {}
@@ -1739,10 +1738,11 @@ class Engine(EngineProtocol):
             raise KeyError(f"Unknown theorem: {name}")
         thm = self.theorems[name]
 
-        # Re-evaluate WFF as in derive() so false theorems are never cleared
+        # Re-evaluate WFF as in derive() so false theorems are never cleared:
+        # its sources are its derivation, its rules the ones derive scoped
         if self.strict_derive:
             restricted_env = self._build_restricted_env(thm.derivation)
-            axiom_scope = self._collect_using_rules(thm.derivation)
+            axiom_scope = self._collect_using_rules(thm.rules_from if thm.rules_from is not None else thm.derivation)
             result = self._eval(thm.wff, restricted_env, axiom_scope=axiom_scope, restricted=True)
         else:
             result = self.evaluate(thm.wff)

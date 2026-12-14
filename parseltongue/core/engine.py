@@ -1505,7 +1505,7 @@ class EngineImpl(Engine):
         else:
             origin = "derived"
 
-        thm = Theorem(name=name, wff=wff, derivation=using, origin=origin)
+        thm = Theorem(name=name, wff=wff, derivation=using, origin=origin, rules_from=list(rules_from))
         self.theorems[name] = thm
         self._rules_version = getattr(self, "_rules_version", 0) + 1
         return thm
@@ -1635,9 +1635,7 @@ class EngineImpl(Engine):
 
         affected = self._dependents(replace, exclude_diff=name)
         saved_terms = {
-            Symbol(dn): self.env.pop(Symbol(dn))
-            for dn, dk in affected
-            if dk == "term" and Symbol(dn) in self.env
+            Symbol(dn): self.env.pop(Symbol(dn)) for dn, dk in affected if dk == "term" and Symbol(dn) in self.env
         }
 
         divergences: dict[str, list] = {}
@@ -1750,10 +1748,11 @@ class EngineImpl(Engine):
             raise KeyError(f"Unknown theorem: {name}")
         thm = self.theorems[name]
 
-        # Re-evaluate WFF as in derive() so false theorems are never cleared
+        # Re-evaluate WFF as in derive() so false theorems are never cleared:
+        # its sources are its derivation, its rules the ones derive scoped
         if self.strict_derive:
             restricted_env = self._build_restricted_env(thm.derivation)
-            axiom_scope = self._collect_using_rules(thm.derivation)
+            axiom_scope = self._collect_using_rules(thm.rules_from if thm.rules_from is not None else thm.derivation)
             result = self._eval(thm.wff, restricted_env, axiom_scope=axiom_scope, restricted=True)
         else:
             result = self.evaluate(thm.wff)

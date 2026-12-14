@@ -109,6 +109,7 @@ class DocumentCorpusVerifier:
             name for (name, _line) in qe.evaluate_posting((Symbol("in"), scope) if scope else (Symbol("in"), "*"))
         }
         scoped_docs = sorted(name for name in in_scope if not is_ignored(name, excludes))
+        results: list[dict]
         if not scoped_docs:
             results = [
                 {
@@ -136,7 +137,7 @@ class DocumentCorpusVerifier:
             for name in scoped_docs
             if name in self._doc_index.documents
         }
-        results: list[dict] = []
+        results = []
         all_verified = True
         for claim in claims:
             result: dict = {

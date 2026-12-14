@@ -108,7 +108,9 @@ def _clause_to_sexp(clause: Clause) -> Sentence:
     """
     if isinstance(clause, Evidence):
         base: list = [Symbol("evidence"), clause.document, list(clause.quotes), clause.verified]
-        has_meta = bool(clause.explanation or clause.verify_manual or clause.signature is not None or clause.verification)
+        has_meta = bool(
+            clause.explanation or clause.verify_manual or clause.signature is not None or clause.verification
+        )
         if clause.type != EVIDENCE_TYPE_DOC_QUOTE or has_meta:
             claim = clause.claims[0] if clause.claims else None
             satisfies = claim.satisfies or "" if isinstance(claim, QueryClaim) else ""

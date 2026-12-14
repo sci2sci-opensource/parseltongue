@@ -43,7 +43,6 @@ from .lang import (
     QUOTE,
     SILENCE,
     Evidence,
-    PGStringParser,
     Silence,
     Symbol,
     free_vars,
@@ -176,7 +175,9 @@ class DslLoader:
                 wff = expr[2]
             declared = get_keyword(expr, KW_USING, None)  # the rules its right-hand side resolves with
             engine.introduce_axiom(name, wff, self.resolve_origin(expr), [str(s) for s in declared or ()])
-            self._infer_function(wff, rule_name=name)  # the rule joins its head's signature before its own body is checked
+            self._infer_function(
+                wff, rule_name=name
+            )  # the rule joins its head's signature before its own body is checked
             self._type_axiom(name, wff, get_keyword(expr, KW_TYPES, None))
 
         elif head == DEFTERM:
@@ -383,7 +384,9 @@ class DslLoader:
                     return
                 if best_new is None or len(new_errs) < len(best_new):
                     best_new = new_errs
-            self.typing.errors[name] = saved + (best_new or [f"value {_show(value)} is {inferred}, declared {declared}"])
+            self.typing.errors[name] = saved + (
+                best_new or [f"value {_show(value)} is {inferred}, declared {declared}"]
+            )
             return
         if not assignable(inferred, declared) and not self._narrows(inferred, declared):
             self.typing.error(name, f"value {_show(value)} is {inferred}, declared {declared}")
@@ -674,7 +677,10 @@ class DslLoader:
             value = EnumMember(member, t.name, rank)
             if member in engine.facts:
                 existing_val = engine.facts[member].wff
-                if not (isinstance(existing_val, EnumMember) and existing_val.enum == t.name) and not engine.overridable:
+                if (
+                    not (isinstance(existing_val, EnumMember) and existing_val.enum == t.name)
+                    and not engine.overridable
+                ):
                     raise ValueError(
                         f"Fact '{member}' already exists; cannot bind enum member of '{t.name}' "
                         f"(set overridable=True to override)"

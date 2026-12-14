@@ -23,10 +23,20 @@ from ..integrity.merkle import MerkleNode
 from ..loader.fs import LoaderFS, LocalFS
 from ..loader.lazy_loader import LazyLoader, LazyLoadResult
 from ..system import effect_identity
-from .probe_core_to_consequence import CoreToConsequenceStructure, probe, probe_all
+from .probe_core_to_consequence import (
+    CoreToConsequenceStructure,
+    Node,
+    NodeKind,
+    _graph_to_structure,
+    probe,
+    probe_all,
+)
 from .store import Store, _collect_tree_leaves
 
 log = logging.getLogger("parseltongue.technician")
+
+# The synthetic node a probe adds over its roots (probe_core_to_consequence.probe)
+_OUTPUT = "__output__"
 
 # Type for the (path, structure, loader) tuple stored by the Bench
 Sample = tuple[str, MerkleNode, CoreToConsequenceStructure, LazyLoader]
@@ -776,37 +786,30 @@ class Technician:
             if len(affected) < len(structure.graph) // 2:
                 log.info("Hot-patch re-probe: %d/%d affected", len(affected), len(structure.graph))
                 new_sub = probe(list(affected), engine)
-                merged_graph = dict(structure.graph)
+                # The unaffected nodes as they were, the affected ones as they are now
+                # (an affected name the sub-probe no longer reaches is gone); then laid
+                # out by the probe's own layering, so a hot-patched structure is the
+                # structure a full probe of the same graph builds.
+                merged_graph = {n: nd for n, nd in structure.graph.items() if n not in affected}
                 merged_graph.update(new_sub.graph)
-                merged_depths = dict(structure.depths)
-                merged_depths.update(new_sub.depths)
-                by_depth: dict[int, list] = {}
-                for node in merged_graph.values():
-                    d = merged_depths.get(node.name, 0)
-                    by_depth.setdefault(d, []).append(node)
-                from .probe_core_to_consequence import Consumer, ConsumerInput, Layer
-
-                rebuilt_layers = []
-                for d in sorted(by_depth):
-                    consumers = [
-                        Consumer(
-                            name=nd.name,
-                            kind=nd.kind,
-                            value=nd.value,
-                            uses=[
-                                ConsumerInput(name=inp, source_depth=merged_depths.get(inp, 0))
-                                for inp in nd.inputs
-                                if inp in merged_graph
-                            ],
-                        )
-                        for nd in by_depth[d]
-                    ]
-                    rebuilt_layers.append(Layer(depth=d, consumers=consumers))
-                structure = CoreToConsequenceStructure(
-                    layers=rebuilt_layers,
-                    graph=merged_graph,
-                    depths=merged_depths,
-                    max_depth=max(merged_depths.values()) if merged_depths else 0,
+                outputs = [structure.graph.get(_OUTPUT), new_sub.graph.get(_OUTPUT)]
+                consumed = {i for n, nd in merged_graph.items() if n != _OUTPUT for i in nd.inputs}
+                roots = [
+                    i
+                    for out in outputs
+                    if out is not None
+                    for i in out.inputs
+                    if i in merged_graph and i not in consumed
+                ]
+                merged_graph[_OUTPUT] = Node(
+                    name=_OUTPUT, kind=NodeKind.SYNTHETIC, value="", inputs=list(dict.fromkeys(roots))
+                )
+                structure = _graph_to_structure(
+                    {
+                        n: {"kind": nd.kind, "value": nd.value, "inputs": list(nd.inputs), "atom": nd.atom}
+                        for n, nd in merged_graph.items()
+                    },
+                    engine,
                 )
             elif loader.last_result is not None:
                 log.info("Hot-patch full re-probe: %d/%d affected", len(affected), len(structure.graph))

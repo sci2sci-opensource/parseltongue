@@ -121,6 +121,13 @@ class C:
         with self.assertRaises(SyntaxError):
             ParseltongueGrammar.dec("(+ 1 2) trailing")
 
+    def test_m32_an_infinite_float_reads_back_as_written(self):
+        """M-32: with inf a symbol, an infinite float is written as a literal that reads back as the float."""
+        for value in (float("inf"), float("-inf")):
+            back = ParseltongueGrammar.dec(ParseltongueGrammar.enc([Symbol("x"), value]))
+            self.assertEqual(back[1], value)
+            self.assertIsInstance(back[1], float)
+
     def test_m33_std_cons_prepend_and_heterogeneous_apply_and_export_base(self):
         """M-33: lists.cons preserves callable head without executing; apply accepts heterogeneous multi-arg fn."""
         core_dir = str(Path(__file__).resolve().parent.parent)

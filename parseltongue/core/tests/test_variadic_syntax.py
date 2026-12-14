@@ -54,7 +54,9 @@ class TestVariadicOperators(unittest.TestCase):
                 self.assertEqual(s.evaluate([Symbol("+"), 7]), 7)
                 self.assertEqual(s.evaluate([Symbol("+"), 1, 2, 3, 4]), 10)
                 self.assertEqual(
-                    s.evaluate([Symbol("+"), [Symbol("quote"), [1]], [Symbol("quote"), [2, 3]], [Symbol("quote"), [4]]]),
+                    s.evaluate(
+                        [Symbol("+"), [Symbol("quote"), [1]], [Symbol("quote"), [2, 3]], [Symbol("quote"), [4]]]
+                    ),
                     [1, 2, 3, 4],
                 )
                 self.assertEqual(s.evaluate([Symbol("+"), "a", "b", "c"]), "abc")
@@ -150,9 +152,7 @@ class TestSpecialFormExpansions(unittest.TestCase):
                     [Symbol("if"), False, Symbol("boom1"), True, "second", True, Symbol("boom2"), "default"]
                 )
                 self.assertEqual(res1, "second")
-                res2 = s.evaluate(
-                    [Symbol("if"), False, Symbol("boom1"), False, Symbol("boom2"), "fallback"]
-                )
+                res2 = s.evaluate([Symbol("if"), False, Symbol("boom1"), False, Symbol("boom2"), "fallback"])
                 self.assertEqual(res2, "fallback")
 
                 # Typing: checks all conditions as Bool and unions branch types
@@ -172,7 +172,11 @@ class TestSpecialFormExpansions(unittest.TestCase):
             with self.subTest(engine=label):
                 # Flat binding pairs: (let (x 3 y (+ x 4)) (* x y))
                 res_flat = s.evaluate(
-                    [Symbol("let"), [Symbol("x"), 3, Symbol("y"), [Symbol("+"), Symbol("x"), 4]], [Symbol("*"), Symbol("x"), Symbol("y")]]
+                    [
+                        Symbol("let"),
+                        [Symbol("x"), 3, Symbol("y"), [Symbol("+"), Symbol("x"), 4]],
+                        [Symbol("*"), Symbol("x"), Symbol("y")],
+                    ]
                 )
                 self.assertEqual(res_flat, 21)
 

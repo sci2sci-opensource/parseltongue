@@ -6,6 +6,7 @@ No meaning, no evaluation — just structure.
 """
 
 import logging
+import math
 from typing import Callable, Literal, Protocol, TypeVar, overload
 
 from .atoms import SILENCE, WFF, Symbol
@@ -230,12 +231,16 @@ def to_sexp(obj) -> str:
 
     Lists and tuples become parenthesized forms, booleans become ``true`` or
     ``false``, ordinary strings are quoted and escaped, and symbols and
-    numeric values use their textual representation.
+    numeric values use their textual representation. An infinite float is
+    written as the literal that reads back as it (``1e999``, ``-1e999``):
+    ``inf`` reads as a symbol (``atom``). NaN has no literal.
     """
     if isinstance(obj, (list, tuple)):
         return "(" + " ".join(to_sexp(x) for x in obj) + ")"
     elif isinstance(obj, bool):
         return "true" if obj else "false"
+    elif isinstance(obj, float) and math.isinf(obj):
+        return "1e999" if obj > 0 else "-1e999"
     elif isinstance(obj, str) and not isinstance(obj, Symbol):
         escaped = obj.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
         return f'"{escaped}"'

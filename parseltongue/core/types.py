@@ -356,10 +356,7 @@ def parse_type(expr: object, types: "dict[str, Type]", *, _allow_rest: bool = Fa
             raw_args = expr[1:]
             if not raw_args:
                 return f"({head} …) is not a type constructor (List, ->, union)"
-            parsed = [
-                parse_type(a, types, _allow_rest=(i == len(raw_args) - 2))
-                for i, a in enumerate(raw_args)
-            ]
+            parsed = [parse_type(a, types, _allow_rest=(i == len(raw_args) - 2)) for i, a in enumerate(raw_args)]
             for p in parsed:
                 if isinstance(p, str):
                     return p
@@ -539,7 +536,8 @@ def infer(expr: object, env: TypeEnv, errors: list[str]) -> NodeType:
                 errors.append(f"(get …): {_show(args[0])} is {rec}, not a record")
                 return NodeType(ANY)
             if label is None and (
-                (isinstance(field_arg, Symbol) and str(field_arg).startswith("?")) or isinstance(field_arg, (list, tuple))
+                (isinstance(field_arg, Symbol) and str(field_arg).startswith("?"))
+                or isinstance(field_arg, (list, tuple))
             ):
                 infer(field_arg, env, errors)
                 rec = NodeType(ANY)
@@ -556,6 +554,7 @@ def infer(expr: object, env: TypeEnv, errors: list[str]) -> NodeType:
         local_nodes = dict(env.nodes)
         local_env = TypeEnv(local_nodes, env.vars, env.constraints)
         raw_bindings = args[0]
+        pairs: list[_Any]  # (name value) pairs, flat or nested
         if raw_bindings and isinstance(raw_bindings[0], Symbol) and len(raw_bindings) % 2 == 0:
             pairs = [(raw_bindings[i], raw_bindings[i + 1]) for i in range(0, len(raw_bindings), 2)]
         else:
@@ -594,9 +593,7 @@ def infer(expr: object, env: TypeEnv, errors: list[str]) -> NodeType:
         and all(_listish(at.type) or at.type == ANY for at in types)
     ):
         # + on lists concatenates them
-        return NodeType(
-            list_of(union(*[element(at.type) if at.type.representation.is_list else ANY for at in types]))
-        )
+        return NodeType(list_of(union(*[element(at.type) if at.type.representation.is_list else ANY for at in types])))
     if head in _ARITH:
         for a, at in zip(args, types):
             _expect(a, at, NUM, head, errors, env)

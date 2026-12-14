@@ -22,6 +22,7 @@ from __future__ import annotations
 import html as html_mod
 import json
 import re
+import threading as _threading
 from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING, Any
@@ -205,8 +206,6 @@ def _attach_types(node_index: dict, engine: object) -> None:
 # ── Markdown → HTML with footnote-style refs ──
 
 # Global footnote state (guarded by _build_lock and reset per build_notebook_html call)
-import threading as _threading
-
 _build_lock = _threading.Lock()
 _footnote_counter: int = 0
 _footnote_map: dict[str, int] = {}  # node_id → footnote number
@@ -1215,7 +1214,12 @@ document.addEventListener('DOMContentLoaded', function() {
     from parseltongue.core.theme import VIZ_TYPOGRAPHY, css_variables
 
     def _safe_json(obj: Any) -> str:
-        return json.dumps(obj, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        return (
+            json.dumps(obj, separators=(",", ":"))
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026")
+        )
 
     tmpl = Template(base)
     return tmpl.safe_substitute(

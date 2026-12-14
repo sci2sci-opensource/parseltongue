@@ -190,11 +190,14 @@ def deserialize_axiom(name: str, d: dict) -> Axiom:
 
 
 def serialize_theorem(thm: Theorem) -> dict:
-    return {
+    out = {
         "wff": serialize_sexp(thm.wff),
         "derivation": thm.derivation,
         "origin": serialize_origin(thm.origin),
     }
+    if thm.rules_from is not None:
+        out["rules_from"] = list(thm.rules_from)
+    return out
 
 
 def deserialize_theorem(name: str, d: dict) -> Theorem:
@@ -203,6 +206,7 @@ def deserialize_theorem(name: str, d: dict) -> Theorem:
         wff=deserialize_sexp(d["wff"]),
         derivation=d.get("derivation", []),
         origin=deserialize_origin(d["origin"]),
+        rules_from=d.get("rules_from"),
     )
 
 

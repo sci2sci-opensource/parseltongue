@@ -17,7 +17,6 @@ from .lang import (
     LANG_DOCS,
     Axiom,
     Interpreter,
-    PGStringParser,
     Rewriter,
     Sentence,
     Term,
@@ -197,15 +196,9 @@ class AbstractSystem(Rewriter, Interpreter):
         # Clone verifier index so registering documents on clone never mutates original
         cloned_verifier = QuoteVerifier()
         if getattr(self.engine, "_verifier", None) is not None and self.engine.documents:
-            cloned_index = DocumentIndex.from_dict(
-                self.engine._verifier.index.to_dict(), dict(self.engine.documents)
-            )
+            cloned_index = DocumentIndex.from_dict(self.engine._verifier.index.to_dict(), dict(self.engine.documents))
             cloned_verifier.set_index(cloned_index)
-        extra_verifiers = {
-            k: v
-            for k, v in getattr(self.engine, "_evidence_verifiers", {}).items()
-            if k != "doc_quote"
-        }
+        extra_verifiers = {k: v for k, v in getattr(self.engine, "_evidence_verifiers", {}).items() if k != "doc_quote"}
         clone.engine = type(self.engine)(
             env={},
             overridable=overridable if overridable is not None else self.engine.overridable,

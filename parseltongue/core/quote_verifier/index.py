@@ -328,11 +328,7 @@ class IndexedDocument:
             start = to_norm[idx]
             end = to_norm[idx + clen - 1]
             left_ok = not start_is_word or start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
-            right_ok = (
-                not end_is_word
-                or end + 1 == text_len
-                or not (text[end + 1].isalnum() or text[end + 1] == "_")
-            )
+            right_ok = not end_is_word or end + 1 == text_len or not (text[end + 1].isalnum() or text[end + 1] == "_")
             if left_ok and right_ok:
                 results.append((start, end))
             offset = idx + 1

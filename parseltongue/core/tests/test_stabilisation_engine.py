@@ -36,6 +36,28 @@ class TestEngineSoundnessAndCaching(unittest.TestCase):
                 self.assertIn("does not hold", s.theorems["false-claim"].origin)
                 self.assertFalse(s.consistency().consistent)
 
+    def test_rederive_scopes_rules_as_derive_did(self):
+        """C-7: a theorem the formula merely names is a source, never a rewrite rule:
+        rederive keeps the verdict derive reached, also after a serialization round-trip."""
+        source = """
+            (defterm g :origin "o")
+            (axiom g-two (= (g ?x) 2) :origin "o")
+            (fact flag true :origin "o")
+            (derive g-rule (= (g ?x) 2) :using (g-two))
+            (derive d (and g-rule (= (g 5) 2)) :using (flag))
+            """
+        for eng_cls in (StackEngine, EngineImpl):
+            with self.subTest(engine=eng_cls.__name__):
+                s = System(engine=eng_cls(dict(DEFAULT_OPERATORS)))
+                load_source(s, source)
+                self.assertIn("does not hold", s.theorems["d"].origin)
+                s.rederive("d")
+                self.assertIn("does not hold", s.theorems["d"].origin)
+
+                s2 = System.from_dict(json.loads(json.dumps(s.to_dict())))
+                s2.rederive("d")
+                self.assertIn("does not hold", s2.theorems["d"].origin)
+
     def test_variadic_eq_rewrite_fallback_checks_all_args(self):
         """C-8: (= (quote (1)) (quote (1)) (quote (2))) must evaluate to False."""
         for eng_cls in (StackEngine, EngineImpl):
@@ -190,18 +212,12 @@ class TestEngineParity(unittest.TestCase):
         self.assertEqual(eng.evaluate(PGStringParser.translate("(plus 2 3)")), 5)
 
     def test_stack_engine_simultaneous_bind(self):
-        eng_s = StackEngine(dict(DEFAULT_OPERATORS))
-        eng_i = EngineImpl(dict(DEFAULT_OPERATORS))
-        for eng in (eng_s, eng_i):
-            eng.env[Symbol("x")] = 1
-            eng.env[Symbol("addxy")] = lambda: eng.env[Symbol("x")] + eng.env[Symbol("y")]
-        # Verify simultaneous bind: (scope s (+ x y)) with :bind ((x 10) (y x)) -> y gets outer x=1
-        for eng in (eng_s, eng_i):
-            eng.env[Symbol("sc")] = lambda name, *args: args[0] if args else None
-        expr = PGStringParser.translate("(scope sc :bind ((x 10) (y x)) (+ x y))")
-        env_s = {**DEFAULT_OPERATORS, Symbol("x"): 1, Symbol("sc"): lambda name, *args: args[0]}
-        env_i = {**DEFAULT_OPERATORS, Symbol("x"): 1, Symbol("sc"): lambda name, *args: args[0]}
-        self.assertEqual(eng_s._eval(expr, env_s), eng_i._eval(expr, env_i))
+        """:bind binds simultaneously: (y x) reads the outer x (1), not the x bound beside it (10)."""
+        for eng_cls in (StackEngine, EngineImpl):
+            with self.subTest(engine=eng_cls.__name__):
+                s = System(engine=eng_cls(dict(DEFAULT_OPERATORS)))
+                load_source(s, '(fact x 1 :origin "o")\n(fact y 0 :origin "o")\n(defterm addxy (+ x y) :origin "o")')
+                self.assertEqual(s.evaluate(PGStringParser.translate("(addxy :bind ((x 10) (y x)))")), 11)
 
     def test_stack_engine_no_env_leak_on_caught_exception(self):
         eng = StackEngine(dict(DEFAULT_OPERATORS))
@@ -212,7 +228,9 @@ class TestEngineParity(unittest.TestCase):
     def test_stack_engine_project_preserves_extra_args(self):
         eng = StackEngine(dict(DEFAULT_OPERATORS))
         env = {**DEFAULT_OPERATORS, Symbol("basis"): lambda b, *a: (b, a)}
-        self.assertEqual(eng._eval(PGStringParser.translate("(project basis 1 2 3)"), env), (Symbol("basis"), (1, 2, 3)))
+        self.assertEqual(
+            eng._eval(PGStringParser.translate("(project basis 1 2 3)"), env), (Symbol("basis"), (1, 2, 3))
+        )
 
     def test_stack_engine_none_callable_return(self):
         eng = StackEngine(dict(DEFAULT_OPERATORS))

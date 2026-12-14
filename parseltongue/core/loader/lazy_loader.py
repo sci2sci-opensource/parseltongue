@@ -715,7 +715,12 @@ class LazyLoader(Loader):
         3. Re-parse changed .pltg files through LoaderEngine (full pipeline)
         4. Re-register changed document files
 
-        Returns the set of changed definition names.
+        The result's directive nodes follow: a changed file's nodes are the
+        ones its patched directives parse to now, so its roots (and a probe
+        from them) see the names the change added and not the ones it removed.
+
+        Returns the set of changed definition names: those the changed files
+        defined before, and those they define now.
         """
         from pathlib import Path
 
@@ -768,6 +773,7 @@ class LazyLoader(Loader):
                 module = name.rsplit(".", 1)[0]
                 loader_engine.names_to_modules.setdefault(name, module)
 
+        new_nodes: list[DirectiveNode] = []
         for f in changed_pltg_files:
 
             try:
@@ -804,8 +810,23 @@ class LazyLoader(Loader):
                         loader_engine.delegate_one(lad)
                     except Exception as e:
                         log.warning("Hot-patch directive failed for %s: %s", lad.directive.node.name, e)
+                        continue
+                    # As a load builds them: parsed after patching, so namespaced
+                    node = parse_directive(lad.directive.sentence.expr, len(new_nodes))
+                    node.source_file = f
+                    node.source_line = lad.directive.sentence.line
+                    new_nodes.append(node)
             except Exception as e:
                 log.warning("Hot-patch failed for %s: %s", f, e)
+
+        changed_names |= {n.name for n in new_nodes if n.name}
+        patched_files = set(changed_pltg_files)
+        kept = [
+            n for n in self._result._all_nodes if n.source_file not in patched_files and n.name not in changed_names
+        ]
+        self._result._all_nodes[:] = kept + new_nodes
+        for cache in ("_roots_cache", "_node_index_cache"):
+            self._result.__dict__.pop(cache, None)
 
         return changed_names
 

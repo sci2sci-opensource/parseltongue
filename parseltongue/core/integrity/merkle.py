@@ -76,7 +76,6 @@ import hashlib
 from dataclasses import dataclass, field
 
 from ..grammar import to_sexp
-from ..lang import PGStringParser
 
 # ── SHA-256 (Bitcoin-compatible) ──
 

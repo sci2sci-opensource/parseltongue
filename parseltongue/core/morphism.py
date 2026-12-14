@@ -82,7 +82,7 @@ class StringMorphism:
     def transform(self, source: str) -> list[AnnotatedWFF]:
         tokens, lines = tokenize(source, track_lines=True)
         result: list[AnnotatedWFF] = []
-        self.parse_errors: list[tuple[int, SyntaxError]] = []
+        self.parse_errors = []
         order = 0
         while tokens:
             line = lines[0]

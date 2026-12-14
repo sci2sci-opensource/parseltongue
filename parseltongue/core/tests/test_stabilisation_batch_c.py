@@ -205,10 +205,23 @@ class TestBatchC(unittest.TestCase):
 
     def test_l7_trace_engine_restores_tracer_on_exception(self):
         """L-7: trace_engine cleans up tracer even if an unexpected exception interrupts tracing."""
-        s = System()
-        # Verify normal trace_engine leaves tracing suppressed
-        t = trace_engine(s.engine)
-        self.assertFalse(getattr(s.engine, "_tracing", False))
+        from unittest.mock import patch
+
+        from parseltongue.core import load_source
+        from parseltongue.core.default_system_settings import DEFAULT_OPERATORS
+        from parseltongue.core.engine import EngineImpl
+
+        # The stack engine traces natively (Tracer), the reference engine is stained (Stain).
+        for engine in (System().engine, System(engine=EngineImpl(dict(DEFAULT_OPERATORS))).engine):
+            with self.subTest(engine=type(engine).__name__):
+                load_source(System(engine=engine), '(fact a 1 :origin "o")\n(derive d (= a 1) :using (a))')
+                eval_before = engine._eval
+                # An interrupt escapes the per-theorem `except Exception`
+                with patch.object(engine, "evaluate", side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        trace_engine(engine, ["d"])
+                self.assertFalse(getattr(engine, "_tracing", False))
+                self.assertEqual(engine._eval, eval_before)
 
     def test_m34_self_test_uses_sys_executable_and_try_finally(self):
         """M-34: self_test.pltg uses sys.executable and restores core.pltg in try...finally."""

@@ -21,7 +21,7 @@ from ..ast import (
     _am,
 )
 from ..atoms import Symbol
-from ..lang import DSL_KEYWORDS, SPECIAL_FORMS
+from ..lang import DSL_KEYWORDS
 
 log = logging.getLogger("parseltongue.loader")
 

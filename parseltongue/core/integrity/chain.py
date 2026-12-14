@@ -122,9 +122,7 @@ def check_chain(source_blocks: list[str], stored: dict[int, tuple[str, str]]) ->
     if not source_blocks:
         for extra_bn in sorted(stored):
             stored_hash, comp_content = stored[extra_bn]
-            result.blocks[extra_bn] = BlockIntegrity(
-                BlockStatus.INVALID, "", comp_content, stored_hash=stored_hash
-            )
+            result.blocks[extra_bn] = BlockIntegrity(BlockStatus.INVALID, "", comp_content, stored_hash=stored_hash)
         return result
 
     chain_broken = False
@@ -149,8 +147,6 @@ def check_chain(source_blocks: list[str], stored: dict[int, tuple[str, str]]) ->
     # Flag deleted trailing blocks present in stored but removed from source
     for extra_bn in sorted(bn for bn in stored if bn >= len(source_blocks)):
         stored_hash, comp_content = stored[extra_bn]
-        result.blocks[extra_bn] = BlockIntegrity(
-            BlockStatus.INVALID, "", comp_content, stored_hash=stored_hash
-        )
+        result.blocks[extra_bn] = BlockIntegrity(BlockStatus.INVALID, "", comp_content, stored_hash=stored_hash)
 
     return result

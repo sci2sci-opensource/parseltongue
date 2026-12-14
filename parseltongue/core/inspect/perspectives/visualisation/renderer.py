@@ -917,7 +917,12 @@ def _render_app(
     from parseltongue.core.theme import VIZ_TYPOGRAPHY, css_variables
 
     def _safe_json(obj: Any) -> str:
-        return json.dumps(obj, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        return (
+            json.dumps(obj, separators=(",", ":"))
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026")
+        )
 
     tmpl = Template(_read_template("app.html"))
     return tmpl.safe_substitute(
